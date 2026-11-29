@@ -13,15 +13,17 @@ import time
 
 from .moderation import _TASHKEEL
 
-GAME_KEYS = ("letters", "scramble", "emoji", "reverse", "math", "ladder", "trivia", "riddle", "translate", "opposite", "oddone")      # 1.14.0: + «ايموجي», «عكس», «احسب»; 1.15.0: + «لغز», «ترجم», «ضد»
-GAME_NAMES = {"letters": "حروف", "scramble": "رتب", "emoji": "ايموجي", "reverse": "عكس", "math": "احسب", "ladder": "سلم", "trivia": "سؤال", "riddle": "لغز", "translate": "ترجم", "opposite": "ضد", "oddone": "الدخيل"}      # chat (!الأوائل حروف) and the leaderboard tabs
-QUICK_GAMES = ("emoji", "reverse", "math", "ladder", "trivia", "riddle", "translate", "opposite", "oddone")      # 1.14.0: the bot posts a challenge; the first right answer wins
+GAME_KEYS = ("letters", "scramble", "emoji", "reverse", "math", "ladder", "trivia", "riddle", "translate", "opposite", "oddone", "capitals")   # 1.21.0: + «عواصم»      # 1.14.0: + «ايموجي», «عكس», «احسب»; 1.15.0: + «لغز», «ترجم», «ضد»
+GAME_NAMES = {"letters": "حروف", "scramble": "رتب", "emoji": "ايموجي", "reverse": "عكس", "math": "احسب", "ladder": "سلم", "trivia": "سؤال", "riddle": "لغز", "translate": "ترجم", "opposite": "ضد", "oddone": "الدخيل", "capitals": "عواصم"}      # chat (!الأوائل حروف) and the leaderboard tabs
+QUICK_GAMES = ("emoji", "reverse", "math", "ladder", "trivia", "riddle", "translate", "opposite", "oddone", "capitals")      # 1.14.0: the bot posts a challenge; the first right answer wins
 MATH_LEVELS = ("easy", "normal", "hard")
 TRIVIA_LEVELS = ("easy", "hard")
 TRIVIA_TIERS = ("easy", "medium", "hard", "mixed")     # 1.15.0 (owner): how hard the questions themselves are
 ODDONE_LEVELS = ("easy", "hard")     # 1.15.0 «الدخيل»: clearly different groups / close ones
 TRANSLATE_LEVELS = ("easy", "hard")     # 1.15.0 «ترجم»: everyday words / less common ones
 TRANSLATE_WAYS = ("en_ar", "ar_en", "mixed")
+CAPITAL_LEVELS = ("easy", "medium", "hard", "mixed")     # 1.21.0 «عواصم»: Arab and famous / well known / far-away and tricky / all
+CAPITAL_WAYS = ("mixed", "to_capital", "to_country")     # the country shown (write its capital), the capital shown (write its country), or either
 OPPOSITE_LEVELS = ("easy", "hard")     # 1.15.0 «ضد»: everyday words / harder ones   # English word -> write it in Arabic, the other way, or either        # 1.14.0 «سؤال»: easy = the 4 choices are shown; hard (default) = only the question
 CATEGORIES = ("اسم", "جماد", "نبات", "حيوان", "بلاد")
 DEFAULT_LETTERS = "ابتجحخدرزسشصطعفقكلمنهوي"        # the hard ones (ث ذ ض ظ غ ء) are off by default; the streamer can add them
@@ -33,7 +35,7 @@ MAX_ROUNDS = 500            # "rounds per stream" can go up to this (0 = no limi
 MAX_COOLDOWN = 3600         # seconds between rounds, at most an hour
 GAME_CMDS = {"letters": ("start_cmd", "approve_cmd"), "scramble": ("start_cmd",), "emoji": ("start_cmd",), "reverse": ("start_cmd",),
              "math": ("start_cmd",), "ladder": ("start_cmd",), "trivia": ("start_cmd",), "riddle": ("start_cmd",),
-             "translate": ("start_cmd",), "opposite": ("start_cmd",), "oddone": ("start_cmd",), "shared": ("wins_cmd", "top_cmd", "random_cmd", "list_cmd")}
+             "translate": ("start_cmd",), "opposite": ("start_cmd",), "oddone": ("start_cmd",), "capitals": ("start_cmd",), "shared": ("wins_cmd", "top_cmd", "random_cmd", "list_cmd")}
 
 
 def defaults() -> dict:
@@ -70,7 +72,9 @@ def defaults() -> dict:
             "opposite": {"enabled": False, "start_cmd": ["ضد؟", "!ضد"], "who_starts": "everyone", "round_seconds": 30,   # 1.15.0
                          "auto_minutes": 0, "announce": True, "hint": True, "level": "easy"},
             "oddone": {"enabled": False, "start_cmd": ["الدخيل؟", "!الدخيل"], "who_starts": "everyone", "round_seconds": 30,   # 1.15.0
-                       "auto_minutes": 0, "announce": True, "level": "easy"}}
+                       "auto_minutes": 0, "announce": True, "level": "easy"},
+            "capitals": {"enabled": False, "start_cmd": ["عواصم؟", "!عواصم"], "who_starts": "everyone", "round_seconds": 25,   # 1.21.0
+                         "auto_minutes": 0, "announce": True, "hint": True, "level": "easy", "way": "mixed"}}
 
 
 def cmd_key(word: str) -> str:
@@ -374,7 +378,7 @@ class QuickRound:
         t = str(text).strip()
         if self.key == "ladder":
             return self._ladder(t)
-        if self.key in ("trivia", "riddle", "translate", "opposite", "oddone"):     # 1.15.0: «لغز» and «ترجم» are answered like Hard «سؤال»
+        if self.key in ("trivia", "riddle", "translate", "opposite", "oddone", "capitals"):     # 1.15.0: «لغز» and «ترجم» are answered like Hard «سؤال»
             return self._trivia(t, who)
         if not t or len(t) > 30 or t.startswith("!") or len(t.split()) > 3:
             return None
@@ -598,7 +602,30 @@ def new_oddone(cfg: dict, avoid=(), clock=time.time, rng=random) -> QuickRound:
     return r
 
 
+def new_capitals(cfg: dict, avoid=(), clock=time.time, rng=random) -> QuickRound:
+    """1.21.0 «عواصم»: a country (write its capital) or a capital (write its country). level easy / medium / hard / mixed;
+    way to_capital / to_country / mixed. Every name on the other side wins (Arabic spellings and English). `avoid` = the
+    countries asked lately: none comes back until every one of the level has been asked (then only the older half)."""
+    from .capitals_ar import LEVELS
+    level = cfg.get("level") if cfg.get("level") in CAPITAL_LEVELS else "easy"
+    pairs = [p for k in ("easy", "medium", "hard") for p in LEVELS[k]] if level == "mixed" else list(LEVELS[level])
+    seen = list(avoid)
+    pool = [p for p in pairs if p[0][0] not in seen]
+    if not pool:
+        recent = set(seen[-max(1, len(pairs) // 2):])
+        pool = [p for p in pairs if p[0][0] not in recent] or pairs
+    country, capital = rng.choice(pool)
+    way = cfg.get("way") if cfg.get("way") in CAPITAL_WAYS else "mixed"
+    way = rng.choice(("to_capital", "to_country")) if way == "mixed" else way
+    shown, answers = (country[0], capital) if way == "to_capital" else (capital[0], country)
+    r = QuickRound("capitals", shown, answers, int(cfg.get("round_seconds") or 25), clock, trivia_hint(answers[0]))
+    r.show_choices, r.to, r.pair = False, ("capital" if way == "to_capital" else "country"), country[0]
+    return r
+
+
 def new_quick(game: str, cfg: dict, avoid=(), clock=time.time, rng=random) -> QuickRound:
+    if game == "capitals":
+        return new_capitals(cfg, avoid, clock, rng)
     if game == "ladder":
         return new_ladder(cfg, avoid, clock, rng)
     if game == "trivia":

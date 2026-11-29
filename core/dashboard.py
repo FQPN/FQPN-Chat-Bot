@@ -3,6 +3,7 @@
 It only edits the JSON files through Store. The bot re-reads those files
 automatically, so changes apply without restarting anything."""
 
+from . import servermode
 import asyncio
 import copy
 import os
@@ -25,7 +26,7 @@ log = logging.getLogger("twitchbot.dashboard")
 ART_FILES = ("bow.png", "flower.png", "spark.png")   # 1.19.0: the only pictures the overlay serves
 
 
-def _more_scopes(extra=("channel:manage:vips", "channel:manage:moderators", "moderator:read:chatters")) -> None:
+def _more_scopes(extra=("channel:manage:vips", "channel:manage:moderators", "moderator:read:chatters", "channel:manage:redemptions")) -> None:   # 1.21.0: + Channel points (make rewards, mark redemptions)
     """1.18.0 (Voice: VIP / mod): two more Twitch permissions asked at login (and "who is in the chat" for the Twitch panel's watch time). An account that logged in before keeps
     working; only VIP / mod by voice says to log in again until it does."""
     try:
@@ -71,7 +72,7 @@ PAGE = Path(__file__).resolve().parent / "dashboard.html"
 ICON = Path(__file__).resolve().parent.parent / "icon.ico"   # next to main.py (and inside the installed program folder)
 PERMISSIONS = ("everyone", "subscriber", "vip", "moderator", "broadcaster")
 SECTIONS = ("commands", "timers", "greetings", "events", "blocklist", "settings", "ui", "prefs", "stream", "moderation", "games", "game_wins",
-            "voice_fixes", "chatbox", "public_banner", "arena")      # 1.18.0: Voice spelling fixes, the Chat box overlay
+            "voice_fixes", "chatbox", "public_banner", "arena", "points")      # 1.21.0: + Channel points   # 1.18.0: Voice spelling fixes, the Chat box overlay
 _LOGIN = re.compile(r"[a-z0-9_]{1,25}")
 
 
@@ -858,6 +859,12 @@ def validate(section: str, data, prefix: str = "!"):
                 if q.get("level", "easy") not in minigames.ODDONE_LEVELS:
                     raise ValidationError("Choose how hard the rounds are.")
                 out["level"] = q.get("level", "easy")
+            if g == "capitals":                  # 1.21.0 «عواصم»: how hard, and which way
+                if q.get("level", "easy") not in minigames.CAPITAL_LEVELS:
+                    raise ValidationError("Choose how hard the capitals are.")
+                if q.get("way", "mixed") not in minigames.CAPITAL_WAYS:
+                    raise ValidationError("Choose which way the question goes.")
+                out["level"], out["way"] = q.get("level", "easy"), q.get("way", "mixed")
             if g == "opposite":                  # 1.15.0 «ضد»: everyday / harder words
                 if q.get("level", "easy") not in minigames.OPPOSITE_LEVELS:
                     raise ValidationError("Choose how hard the words are.")
@@ -926,6 +933,13 @@ def validate(section: str, data, prefix: str = "!"):
         try:
             return gameradar.clean(data)
         except ValueError as e:
+            raise ValidationError(str(e))
+
+    if section == "points":                # 1.21.0: Channel points (core/points.py checks every key)
+        from . import points
+        try:
+            return points.validate(data)
+        except points.PointsError as e:
             raise ValidationError(str(e))
 
     if section == "arena":                 # 1.19.0: Overlays > Arena (core/arena.py checks every key)
@@ -1101,6 +1115,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         # dashboard through the user's browser.
         if request.headers.get("Host", "").rsplit(":", 1)[0] not in ("localhost", "127.0.0.1"):
             raise web.HTTPForbidden(text="Forbidden")
+        if servermode.app_only_path(request.path):      # 1.22.0: on the server, what needs a PC isn't there
+            return web.json_response({"error": "app_only"}, status=404, headers={"Cache-Control": "no-store"})
         if request.method not in ("GET", "HEAD"):
             origin = request.headers.get("Origin")
             if origin and not origin_ok(origin, port or PORT):      # PORT is the port really in use
@@ -1141,6 +1157,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         login = state.get("login", {"status": "idle"})
         return web.json_response({
             "account": account,
+            "server": servermode.ON,             # 1.22.0: running on the server (the pages that need a PC are hidden)
             "connected": bool(bot and bot.connected),
             "live": bool(bot and bot.is_live),
             "uptime_seconds": uptime,
@@ -1163,6 +1180,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             "publist": publist_info(state),
             "mod_problem": getattr(state.get("bot"), "mod_problem", None),
             "last_reconnect": state.get("last_reconnect"),
+            "safety": _safety_view(bot),                                            # 1.21.0: Chat safety (core/sendgate.py)
             "two_copies": bool(state.get("two_copies")),                            # the bot reconnected by itself (why, when)
             "banned": bool(state.get("banned")),                                       # the developer turned the app off here
             "game": bot.game_view() if bot and hasattr(bot, "game_view") else None,
@@ -1367,6 +1385,31 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     def _backup_now():
         from . import backup, version
         return backup.make(store, version.VERSION, str(state.get("account") or ""))
+
+    async def commands_export(request):
+        """1.21.0: Share > "Export commands": Windows' "Save as" window in the app; elsewhere the page downloads it."""
+        from . import cmdfile, version
+        name = cmdfile.file_name(str(state.get("account") or ""))
+        text = cmdfile.make(store, str(state.get("account") or ""), version.VERSION)
+        n = len(store.get("commands") or {})
+        hook = getattr(desktop, "save_dialog", None)
+        if hook is None:
+            return web.json_response({"download": text, "name": name, "n": n})
+        try:
+            path = await asyncio.get_running_loop().run_in_executor(None, lambda: hook(name, "json"))
+        except TypeError:                      # an older launcher: its window only offers backups
+            return web.json_response({"download": text, "name": name, "n": n})
+        except Exception:
+            log.exception("Export commands: the Save as window failed")
+            return web.json_response({"download": text, "name": name, "n": n})
+        if not path:
+            return web.json_response({"cancelled": True})
+        try:
+            from pathlib import Path
+            Path(path).write_text(text, encoding="utf-8")
+        except OSError as e:
+            return web.json_response({"error": "write", "detail": str(e)[:150]}, status=500)
+        return web.json_response({"saved": Path(path).name, "n": n})
 
     async def backup_save(request):
         """1.14.0: "Save a backup": Windows' "Save as" window in the app; elsewhere (a browser) the page downloads it."""
@@ -1717,6 +1760,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             after = int(request.query.get("ar", "0") or 0)
         except ValueError:
             after = 0
+        if not (request.query.get("edit") or request.query.get("chat") or request.query.get("cb") or request.query.get("only")):
+            arena.ARENA.polled = time.time()       # 1.21.0: the real overlay (OBS) is open: Channel points rewards will be seen
         if acfg["on"]:
             arena.ARENA.sweep(acfg)                 # 1.19.0: soldiers of viewers who have gone quiet walk off
         ar = dict(arena.ARENA.view(after), cfg={k: acfg[k] for k in ("on", "kind", "speed", "max", "grow", "crown", "size", "names", "blood", "ground", "left", "right")})   # 1.20.0: + kind (soldiers or bears)
@@ -1737,6 +1782,33 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             arena.ARENA.clear()
         else:
             arena.ARENA.test(5)
+        return web.json_response({"ok": True})
+
+    async def points_status(request):
+        """1.21.0: Channel points: is everything on Twitch, and why not."""
+        from . import points
+        bot = state.get("bot")
+        out = points.status(store)
+        out["bot"] = bool(bot is not None and getattr(bot, "connected", False))
+        tok = auth.load_token() or {}
+        if out["problem"] == "" and not points.has_scope(tok):
+            out["problem"] = "scopes"
+        return web.json_response(out)
+
+    async def points_try(request):
+        """1.21.0: «Try it»: Something falls / Nuke in the Arena now, from a made-up viewer (no points, nothing on Twitch)."""
+        from . import points
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        kind = str((body or {}).get("kind") or "")
+        if kind not in points.ARENA_KINDS:
+            return web.json_response({"error": "That reward can't be tried here."}, status=400)
+        lang = "ar" if (store.get("ui") or {}).get("language") == "ar" else "en"
+        why = points.arena_reward(store, kind, "test:try", "فقبن" if lang == "ar" else "FQPN", test=True)
+        if why:
+            return web.json_response({"error": why}, status=409)
         return web.json_response({"ok": True})
 
     async def chatbox_test(request):
@@ -1900,6 +1972,13 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                 return web.json_response({"error": str(e)}, status=400)
             return web.json_response({"channel": got["channel"], "login": got["login"], "source": "se",
                                       "rows": streamelements.preview(got, store.get("commands") or {}), "timers": None})
+        if action == "read_file":             # 1.21.0: a file made by Share > Export commands
+            from . import cmdfile
+            try:
+                got = cmdfile.read(body.get("text"), store.get("commands") or {}, validate)
+            except cmdfile.FileError as e:
+                return web.json_response({"error": "file_" + str(e)}, status=400)
+            return web.json_response({"channel": got["channel"], "source": "file", "rows": got["rows"], "timers": None})
         if action == "connect":               # "Sign in with Nightbot": open fqpnbot.com/nightbot/start in the browser
             import webbrowser
             link = nightbot.start_signin()
@@ -1936,7 +2015,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                     timers = validate("timers", tl)
                 except ValidationError as e:
                     return web.json_response({"error": str(e)}, status=400)
-            store.save("commands", cmds, allow_empty=True, by="StreamElements import" if body.get("source") == "se" else "Nightbot import")
+            store.save("commands", cmds, allow_empty=True, by={"se": "StreamElements import", "file": "File import"}.get(body.get("source"), "Nightbot import"))
             if timers is not None:
                 store.save("timers", timers)
             counts = {f"cmd:{r.get('name')}": int(r.get("count") or 0) for r in rows if int(r.get("count") or 0) > 0
@@ -1949,6 +2028,18 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                 state["publist_wake"].set()
             return web.json_response({"done": done, "commands": store.get("commands"), "timers": store.get("timers")})
         raise web.HTTPNotFound()
+
+    def _safety_view(bot):
+        from . import sendgate
+        if bot is None or not getattr(bot, "owner_id", None):
+            return None
+        try:
+            acc = bot._gate_who(True)[0]
+        except Exception:
+            acc = None
+        v = sendgate.GATE.view(str(bot.owner_id), acc)
+        v.pop("last", None) if not v.get("last") else None
+        return v
 
     def _radar_on():
         return bool((store.get("prefs") or {}).get("labs_radar"))
@@ -2171,6 +2262,9 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         section = request.match_info["section"]
         if section not in SECTIONS:
             raise web.HTTPNotFound()
+        if section == "points":            # 1.21.0: every setting filled in
+            from . import points
+            return web.json_response(points.cfg_of(store))
         if section == "arena":             # 1.19.0: every setting filled in
             from . import arena
             return web.json_response(arena.cfg_of(store))
@@ -2201,6 +2295,11 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                 return web.json_response({"error": "Couldn't change the Windows start-up setting: " + str(e)[:150]}, status=500)
         previous = store.get("settings") if section == "settings" else None
         store.save(section, data)
+        if section in ("points", "arena", "ui"):
+            bot = state.get("bot")              # 1.21.0: Twitch's rewards follow the page (and the Arena on/off, the language) now
+            wake = getattr(bot, "points_wake", None) if bot is not None else None
+            if wake is not None:
+                wake.set()
         if section in ("commands", "settings", "public_banner") and state.get("publist_wake") is not None:
             state["publist_wake"].set()         # the public command list follows the change in a few seconds
         if section == "settings" and previous is not None and bool(previous.get("separate_bot")) != bool(data.get("separate_bot")):
@@ -2229,6 +2328,23 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         if code == 200 and isinstance(body, dict):
             body["site"] = publiclist.SITE.rstrip("/")          # 1.14.0: for the users' public list links
         return web.json_response(body, status=code if code in (200, 401, 403) else 502)
+
+    async def dev_greet(request):
+        """1.21.0 (developers only): your greeting in users' channels on or off; saved on the website, every app learns it
+        with its daily report."""
+        if str(state.get("account_id") or "") not in greetings.DEVELOPERS:
+            return web.json_response({"error": "Not available."}, status=403)
+        try:
+            on = (await request.json())["on"]
+            if not isinstance(on, bool):
+                raise ValueError
+        except Exception:
+            return web.json_response({"error": "The request couldn't be read."}, status=400)
+        token = (auth.load_token() or {}).get("access_token") or ""
+        code, body, _ = await publiclist.http_send("PUT", token, {"on": on}, path="/api/dev/greet")
+        if code == 0:
+            return web.json_response({"error": "The website can't be reached right now."}, status=503)
+        return web.json_response(body, status=code if code in (200, 400, 401, 403) else 502)
 
     async def dev_ban(request):
         if str(state.get("account_id") or "") not in greetings.DEVELOPERS:
@@ -2394,6 +2510,9 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_get("/art/{name}", art_file)                        # 1.19.0: the overlay's pictures
     app.router.add_post("/api/chatbox/test", chatbox_test)             # 1.18.0
     app.router.add_post("/api/arena/test", arena_test)                 # 1.19.0
+    app.router.add_get("/api/points/status", points_status)            # 1.21.0
+    app.router.add_post("/api/commands/export", commands_export)       # 1.21.0: Share > Export commands
+    app.router.add_post("/api/points/try", points_try)                 # 1.21.0
     app.router.add_get("/api/panel", panel_view)                       # 1.18.0: the Twitch panel
     app.router.add_post("/api/panel/{action}", panel_action)
     app.router.add_get("/api/history", history_view)                   # 1.16.0 (owner): Command history and undo
@@ -2422,6 +2541,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_post("/api/update/nudge", update_nudge)
     app.router.add_get("/api/dev/users", dev_users)
     app.router.add_post("/api/dev/ban", dev_ban)
+    app.router.add_post("/api/dev/greet", dev_greet)                   # 1.21.0
     app.router.add_post("/api/update/install", update_install)
     app.router.add_post("/api/notify/test", notify_test)
     app.router.add_post("/api/publist/sync", publist_sync)

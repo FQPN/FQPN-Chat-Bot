@@ -181,6 +181,11 @@ DEFAULTS = {
     "voice_fixes": {"items": []},
     "chatbox": {},
     "arena": {},                 # 1.19.0: Overlays > Arena (core/arena.py fills in every setting)
+    "points": {},                # 1.21.0: Channel points (core/points.py fills in every setting)
+    "points_twitch": {},         # 1.21.0: the rewards the app made on Twitch (their ids) and the last problem
+    "dev_greet": {},             # 1.21.0: developers who turned their greeting in users' channels off (from the website)
+    "stream_games": {},          # 1.21.0: $(lastgame): the games of the last streams and how long each was played
+    "points_vips": {},           # 1.21.0: VIPs bought with points, taken back 30 minutes after the stream
     "public_banner": {"data": "", "pos": 50},   # 1.18.0: the public page's banner (base64 picture; its own file)                         # 1.18.0: the Chat box overlay's settings (core/chatbox.py fills in the rest)           # 1.18.0: Voice spelling fixes: yours and the learned ones (core/voice.py)
     "chat_colors": {},                      # 1.18.0: the name colors viewers chose with !color (core/chatbox.py)
     "chat_colors_live": {},                 # 1.18.0: when the stream was last seen live (!color resets 30 min after)

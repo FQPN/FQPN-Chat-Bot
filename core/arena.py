@@ -125,6 +125,7 @@ class Arena:
         self.rage = {}              # 1.20.0: login -> until when !attack has no wait (the Rage power-up)
         self.help_at = 0.0          # 1.20.0: when the command list was last said in chat
         self.rand = random.random
+        self.polled = 0.0           # 1.21.0: when the Arena overlay (OBS, not the app's preview) last asked for news
 
     def _add(self, kind: str, login: str = "", name: str = "", color: str = "", buff: str = "") -> None:
         ev = {"id": self.next_id, "t": kind, "u": login, "n": name, "c": color}
@@ -252,6 +253,29 @@ class Arena:
                 j = (start + i) % len(TEST_NAMES)
                 self._add("spawn", "test:" + TEST_NAMES[j].lower(), TEST_NAMES[j], TEST_COLORS[j])
                 self.seen_at["test:" + TEST_NAMES[j].lower()] = time.time()
+
+    OBJECTS = ("meteor", "anvil", "piano", "safe", "cow", "melon")     # 1.21.0: Something falls: one of these
+
+    def reward(self, kind: str, login: str = "", name: str = "") -> None:
+        """1.21.0 (Channel points): "fall" drops a random object at a random spot; "nuke" knocks out the whole Arena.
+        The overlay decides who is under it (it alone knows where everyone stands). After a nuke the field is empty:
+        everyone can !spawn again."""
+        with self.lock:
+            if kind == "fall":
+                last = next((e.get("o") for e in reversed(self.events) if e.get("t") == "fall"), "")
+                objs = [o for o in self.OBJECTS if o != last]
+                ev_obj = objs[int(self.rand() * len(objs)) % len(objs)]
+                self._add("fall", login, name or login)
+                self.events[-1]["o"] = ev_obj
+                self.events[-1]["x"] = round(0.08 + 0.84 * self.rand(), 3)       # where along the walking line
+            elif kind == "nuke":
+                self.inplay.clear()
+                self._add("nuke", login, name or login)
+
+    def overlay_open(self, now=None) -> bool:
+        """1.21.0: the Arena overlay asked for news lately (it is open in OBS): a reward bought now will be seen."""
+        now = time.time() if now is None else now
+        return now - self.polled < 45
 
     def clear(self) -> None:
         with self.lock:

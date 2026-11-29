@@ -55,11 +55,21 @@ class Reporter:
             banned = bool((body or {}).get("banned"))
             self.fails, self.last_ok, self.next_at = 0, now, now + (BANNED_EVERY if banned else EVERY)
             self.set_banned(banned)
+            self.set_greet_off((body or {}).get("dev_greet_off"))
         else:
             wait = RETRY[min(self.fails, len(RETRY) - 1)]
             self.fails += 1
             self.next_at = now + max(wait, int(retry or 0))
             log.info("Could not reach the website (%s); trying again in %s s", code, wait)
+
+    def set_greet_off(self, off) -> None:
+        """1.21.0: the developers who turned their greeting in users' channels off (they choose it on their Users page)."""
+        if not isinstance(off, list) or self.store is None:
+            return                              # an older website: leave it as it was
+        from .greetings import DEVELOPERS
+        off = sorted({str(u) for u in off if str(u) in DEVELOPERS})
+        if sorted((self.store.get("dev_greet") or {}).get("off") or []) != off:
+            self.store.save("dev_greet", {"off": off}, allow_empty=True)
 
     def set_banned(self, banned: bool) -> None:
         from .greetings import DEVELOPERS

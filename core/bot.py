@@ -23,6 +23,7 @@ from . import viewerstats
 from . import chatbox
 from . import arena
 from . import gameradar
+from . import points, servermode, streamgames, sendgate
 from . import tokenrenew
 tokenrenew.install()          # 1.20.0: one renewal per Twitch renewal key, app-wide (TwitchIO's and the app's own)
 from . import auth, botauth, botsay, counters as counters_mod, chatstats, gamesearch, events, giveaway, greetings, logsafe, manage, minigames, moderation, notify, pinfirst, publiclist, blocks
@@ -165,6 +166,8 @@ class TwitchBot(commands.Bot):
         self.cert_fail = 0          # 1.14.0: ...of them refused because of a certificate (antivirus / VPN / filter on the PC)
         self.last_chat = 0.0        # when a chat message was last heard
         self._live_wake = asyncio.Event()      # Twitch saying "online" or "offline" makes the live check run right now
+        self.points_wake = asyncio.Event()     # 1.21.0: the Channel points page changed: Twitch's rewards follow it
+        self.points_tw = points.Twitch(auth.load_token, auth.CLIENT_ID, account["user_id"])   # 1.21.0: only the channel's own login manages its rewards
         self.session = StreamSession(          # the messages for when the stream starts, comes back and ends (Events > Stream)
             self.store, send=lambda text: self._send(text, why="stream"), followers=lambda: self._follower_total(), channel=account["login"],
             paused=lambda: bool(self.store.get("settings").get("paused")),
@@ -242,6 +245,8 @@ class TwitchBot(commands.Bot):
         self._tasks.append(asyncio.create_task(self._timer_loop()))
         self._tasks.append(asyncio.create_task(self._cb_emotes_loop()))
         self._tasks.append(asyncio.create_task(self._watch_loop()))
+        if servermode.allows("points"):      # 1.22.0: Channel points are app only
+            self._tasks.append(asyncio.create_task(self._points_loop()))     # 1.21.0
 
     async def event_ready(self) -> None:
         self.connected = True
@@ -464,6 +469,12 @@ class TwitchBot(commands.Bot):
 
         m = ANNOUNCE.match(text)
         use_bot = self._bot_sends(why)      # 1.15.0 (owner): only the kinds of messages chosen on the Bot accounts page
+        acc, elevated = self._gate_who(use_bot)
+        held = await sendgate.GATE.admit(acc, self.owner_id, m.group(2) if m else text,     # 1.21.0: Chat safety (core/sendgate.py)
+                                         why or ("cmd" if payload is not None else None), elevated)
+        if held:
+            self._held(text, payload, why, user, held)
+            return
         if self.sender is not None and use_bot:
             if await self._send_as_bot(text, m, payload, why, user, reply):
                 return
@@ -498,16 +509,58 @@ class TwitchBot(commands.Bot):
                     sent = await payload.respond(text)
                 else:   # a separate bot account (or a message with no trigger): say who sends it
                     sent = await owner.send_message(text, sender=writer)
-            except Exception:
+            except Exception as e:
+                if getattr(e, "status", None) == 429:
+                    raise
                 if writer == self.bot_id:
                     raise
                 log.exception("Your own account couldn't send this message: the bot account sends it instead")
                 sent = await owner.send_message(text, sender=self.bot_id, reply_to_message_id=str(parent) if parent else None)
         except Exception as e:
+            if getattr(e, "status", None) == 429:
+                self._twitch_refused(acc, "429")
             self._login_trouble(e)          # a rejected login heals itself (reconnect with the saved login)
             raise
+        if sent is not None and getattr(sent, "sent", True) is False:     # 1.21.0: Twitch didn't post it: find out why
+            code = str(getattr(sent, "dropped_code", "") or getattr(sent, "dropped_message", "") or "")
+            log.info("Twitch did not post the bot's message (%s)", code or "no reason given")
+            self._twitch_refused(acc, code)
         self._remember(text, sent)
         self._log_bot(text, payload, why, user)
+
+    def _gate_who(self, use_bot: bool) -> tuple:
+        """1.21.0: which Twitch account this message goes out from, and whether it is the broadcaster / a moderator here
+        (Twitch's higher limit). Unknown counts as not (the safe side)."""
+        if self.sender is not None and use_bot:
+            acc = str(self.sender.bot_id)
+            mod = (getattr(self.sender, "_mods", {}) or {}).get(str(self.owner_id), (False, 0))[0]
+            return acc, bool(mod) or acc == str(self.owner_id)
+        writer = self.owner_id if (self.separate and not use_bot) else self.bot_id
+        return str(writer), str(writer) == str(self.owner_id)
+
+    def _held(self, text: str, payload, why, user, reason: str) -> None:
+        """1.21.0: Chat safety held a message back: it shows in Logs > Bot (and the Dashboard counts it)."""
+        log.info("Chat safety held a message back (%s, %s): %s", reason, why or "reply", text[:80])
+        try:
+            if user is None and payload is not None and getattr(payload, "chatter", None) is not None:
+                user = payload.chatter.display_name or payload.chatter.name
+            self.store.activity.add("bot", text[:300], user or "", why=f"held:{reason}")
+        except Exception:
+            log.exception("Could not log a held message")
+
+    SLOW_TEXT = {"en": ("Chat safety", "Twitch said the bot was sending too fast. It is sending slower for a few minutes."),
+                 "ar": ("أمان الشات", "تويتش قال إن البوت يرسل بسرعة. بيرسل أبطأ لدقايق.")}
+
+    def _twitch_refused(self, account, code) -> None:
+        """1.21.0: Twitch refused a message as too fast: the gate slows down, and the streamer hears it (at most every 30 min)."""
+        try:
+            if sendgate.GATE.twitch_said(account, self.owner_id, code) and time.time() - getattr(self, "_slow_told", 0) > 1800:
+                self._slow_told = time.time()
+                lang = "ar" if (self.store.get("ui") or {}).get("language") == "ar" else "en"
+                log.warning("Twitch said the bot was sending too fast (%s): slowing down", code)
+                notify.send(self.store.get("prefs") or {}, *self.SLOW_TEXT[lang])
+        except Exception:
+            log.exception("Chat safety: slowing down failed")
 
     def _bot_sends(self, why) -> bool:
         """1.15.0 (owner): does the bot account send this kind of message? (Settings: bot_sends; missing = everything.)
@@ -543,7 +596,10 @@ class TwitchBot(commands.Bot):
         except botsender.SendError as e:
             if e.code == "dropped":
                 log.info("Twitch did not post the bot account's message: %s", e.detail)
+                self._twitch_refused(self.sender.bot_id, e.detail)
                 return True
+            if e.code == "limit":
+                self._twitch_refused(self.sender.bot_id, "429")
             if e.code == "unsure":      # 1.13.0: it went out but Twitch didn't answer: sending it again would post it TWICE
                 log.info("Twitch didn't confirm the bot account's message in time (it was probably posted); not sent again")
                 return True
@@ -582,6 +638,10 @@ class TwitchBot(commands.Bot):
         the bot's own, so nothing loops)."""
         text = text.strip()[:500]
         if not text:
+            return
+        held = await sendgate.GATE.admit(self.owner_id, self.owner_id, text, "voice", True)     # 1.21.0: Chat safety
+        if held:
+            self._held(text, None, "voice", "", held)
             return
         owner = self.create_partialuser(self.owner_id)
         try:
@@ -817,6 +877,7 @@ class TwitchBot(commands.Bot):
             first_of=lambda login, peak: (pinfirst.peak_of if peak else pinfirst.streak_of)(self.store.get("first_state"), login),
             viewer_stat=lambda login, kind: self._viewer_stat(login, kind, chatter, user),
             playing=gameradar.RADAR.current,
+            last_game=lambda every=False, lang="en": streamgames.text(self.store, self.is_live, lang, every),
         )
 
     # ---------- 1.13.0 variables ----------
@@ -1035,6 +1096,9 @@ class TwitchBot(commands.Bot):
                       lambda: eventsub.HypeTrainProgressSubscription(broadcaster_user_id=owner),
                       lambda: eventsub.HypeTrainEndSubscription(broadcaster_user_id=owner))
         # what your human mods do (bans, timeouts, deletes, warnings, chat modes...) for the Logs page's Moderation tab
+        rmaker = getattr(eventsub, "ChannelPointsRedeemAddSubscription", None)    # 1.21.0: Channel points (needs channel:manage:redemptions)
+        if rmaker is not None:
+            await attempt("points", lambda: rmaker(broadcaster_user_id=owner))
         maker = getattr(eventsub, "ChannelModerateSubscription", None)
         if maker is None:
             self.event_problems["modlog"] = "This TwitchIO version can't listen for moderation actions."
@@ -1064,6 +1128,8 @@ class TwitchBot(commands.Bot):
         template = events.pick_reply(self.store.get("events"), key, value)
         if template is None:
             return
+        if key == "follow" and self._merge("follow", user):
+            return              # 1.21.0: a flood of follows (a follow-bot attack): one combined thank-you instead
         ctx = self._ctx(user, "", counter_key=f"event:{key}")
         ctx.login = login or user
         ctx.extra = dict(extra or {})
@@ -1257,7 +1323,8 @@ class TwitchBot(commands.Bot):
             return
         g = self.store.get("greetings")
         messages = (greetings.messages_for(g, login)
-                    or greetings.developer_messages(g, login, getattr(chatter, "id", None), self.owner_id))
+                    or greetings.developer_messages(g, login, getattr(chatter, "id", None), self.owner_id,
+                                                    (self.store.get("dev_greet") or {}).get("off") or ()))
         if not messages:
             return
         state, text = greetings.claim(self.store.get("greeted"), self.live_since.isoformat(), login, messages)
@@ -1359,6 +1426,37 @@ class TwitchBot(commands.Bot):
         self._side(later())
         return True
 
+    MERGE = {"follow": (3, 20.0, 8.0), "welcome": (3, 30.0, 8.0)}     # (how many in a row get their own, within s, collect s)
+
+    def _merge(self, kind: str, name: str) -> bool:
+        """1.21.0 Chat safety: True = it's a flood, so this one goes into a combined message sent a few seconds later."""
+        if not hasattr(self, "_mergers"):
+            self._mergers = {}
+        mg = self._mergers.get(kind)
+        if mg is None:
+            mg = self._mergers[kind] = sendgate.Merger(*self.MERGE[kind])
+        if not mg.offer(name):
+            return False
+        if mg.start():
+            self._side(self._merge_send(kind, mg))
+        return True
+
+    async def _merge_send(self, kind: str, mg) -> None:
+        try:
+            await asyncio.sleep(mg.hold)
+            names = mg.take()
+            lang = "ar" if (self.store.get("ui") or {}).get("language") == "ar" else "en"
+            text = sendgate.combined(kind, names, lang)
+            if not text:
+                return
+            sendgate.GATE.merged(self.owner_id, len(names))
+            log.info("Chat safety: %d %s replies combined into one message", len(names), kind)
+            await self._send(text, why="event:follow" if kind == "follow" else "greeting", user="")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Combined message failed")
+
     def _side(self, coro) -> None:
         """1.18.0: a small job for later (follow anniversary, a follow reply that waits), stopped when the bot closes."""
         if not hasattr(self, "_side_tasks"):
@@ -1442,6 +1540,8 @@ class TwitchBot(commands.Bot):
             self._log_activity("greeting", login, user)
             ctx = self._ctx(user, "", counter_key=f"greet:{login}", chatter=chatter)
             if why == "welcome":
+                if self._merge("welcome", user):
+                    return              # 1.21.0: many first-time chatters at once (a raid): one combined welcome
                 template = events.at_user(template, user, login)   # {user} tags them, like Events replies
             await self._send(await expand(template, ctx), why="greeting", user=user)
         except asyncio.CancelledError:
@@ -1503,6 +1603,12 @@ class TwitchBot(commands.Bot):
         if self._is_own_echo(payload):
             self._cb_add(payload, bot=True)            # 1.18.0: the Chat box (core/chatbox.py)
             return
+        try:            # 1.21.0: what the streamer (or someone on the bot account) types counts toward Twitch's limits too
+            cid = str(getattr(payload.chatter, "id", "") or "")
+            if cid and payload.source_broadcaster is None and cid in (str(self.owner_id), str(self.writer_id)):
+                sendgate.GATE.note(cid, self.owner_id, payload.text or "")
+        except Exception:
+            log.exception("Chat safety: counting a typed message failed")
         if payload.source_broadcaster is not None:     # a message from a channel sharing this chat (Shared Chat)
             self._cb_add(payload, shared=True)
             if (self.store.get("moderation") or {}).get("shared_chat"):
@@ -2220,8 +2326,12 @@ class TwitchBot(commands.Bot):
             recent = getattr(self, "_recent_quick", None)
             if recent is None:
                 recent = self._recent_quick = deque(maxlen=40)
+            if game == "capitals":                     # 1.21.0 «عواصم»: no country again until all of them were asked
+                recent = getattr(self, "_recent_caps", None)
+                if recent is None:
+                    recent = self._recent_caps = deque(maxlen=200)
             self.round = r = minigames.new_quick(game, cfg, recent)
-            recent.append(getattr(r, "why", "") if game == "oddone" else r.prompt if game in ("emoji", "trivia", "riddle", "translate", "opposite") else r.answer)
+            recent.append(r.pair if game == "capitals" else getattr(r, "why", "") if game == "oddone" else r.prompt if game in ("emoji", "trivia", "riddle", "translate", "opposite") else r.answer)
             secs = int(r.ends - time.time() + 0.5)
             text = {"emoji": f"🧩 ايموجي: {r.prompt} — وش الكلمة؟ أول واحد يكتبها يفوز! ({secs} ثانية)",
                     "reverse": f"🔁 بالعكس: «{r.prompt}» — اكتبها صح! أول واحد يكتبها يفوز! ({secs} ثانية)",
@@ -2231,6 +2341,7 @@ class TwitchBot(commands.Bot):
                     "riddle": f"🧠 لغز: {r.prompt} — اكتب الجواب! ({secs} ثانية)",          # 1.15.0
                     "translate": f"🔤 ترجم {'للعربي' if getattr(r, 'to', 'ar') == 'ar' else 'للإنجليزي'}: «{r.prompt}» — أول واحد يكتبها يفوز! ({secs} ثانية)",
                     "opposite": f"🔄 ضد: «{r.prompt}» — أول واحد يكتب الضد يفوز! ({secs} ثانية)",
+                    "capitals": (f"🏛️ عواصم: وش عاصمة «{r.prompt}»؟" if getattr(r, "to", "capital") == "capital" else f"🏛️ عواصم: «{r.prompt}» عاصمة أي دولة؟") + f" أول واحد يكتبها يفوز! ({secs} ثانية)",   # 1.21.0
                     "oddone": f"🕵️ الدخيل: {r.prompt} — وش الكلمة اللي ما تنتمي للباقي؟ أول واحد يكتبها يفوز! ({secs} ثانية)"}[game]
             await self._send(self._game_ann(cfg) + text, why="game")
             self._log_activity("game", f"start:{minigames.GAME_NAMES[game]}:{r.prompt}")
@@ -2329,8 +2440,8 @@ class TwitchBot(commands.Bot):
             out["prompt"], out["hint"] = r.prompt, (r.hint if r.hinted else "")
             if out["game"] == "ladder":
                 out["letter"], out["count"] = getattr(r, "letter", ""), getattr(r, "count", 3)
-            if out["game"] == "translate":
-                out["to"] = getattr(r, "to", "ar")        # 1.15.0: which language to write it in
+            if out["game"] in ("translate", "capitals"):
+                out["to"] = getattr(r, "to", "ar")       # «ترجم»: which language; 1.21.0 «عواصم»: capital or country        # 1.15.0: which language to write it in
             if out["game"] in ("trivia", "oddone"):
                 out["choices"] = list(getattr(r, "choices", [])) if getattr(r, "show_choices", True) else []     # (never which one is right; none on hard)
         elif out["game"] == "scramble":
@@ -2441,14 +2552,25 @@ class TwitchBot(commands.Bot):
                     await self.session.step(stream is not None, self._stream_info(stream))
                 except Exception:
                     log.exception("Stream messages failed")
+                try:
+                    streamgames.tick(self.store, TwitchBot._stream_info(stream))   # 1.21.0: $(lastgame)
+                except Exception:
+                    log.exception("Last game: saving failed")
                 if self.is_live and hasattr(self, "_first_window_check"):
                     self._first_window_check()          # 1.14.0: nobody first in the first minutes = the streak is broken
                 try:
                     chatbox.colors_tick(self.store, self.is_live, was_live)   # 1.18.0: !color lasts one stream
                 except Exception:
                     log.exception("Chat box colors: reset failed")
+                try:
+                    gone = points.vip_tick(self.store, self.is_live, was_live)   # 1.21.0: VIP for the stream ends 30 min after it
+                    if gone and hasattr(self, "_set_role"):
+                        self._tasks.append(asyncio.create_task(points.take_back_vips(self, gone)))
+                except Exception:
+                    log.exception("Channel points: taking VIPs back failed")
                 if self.is_live and not was_live:
                     log.info("Stream went LIVE - bot active")
+                    sendgate.GATE.reset(self.owner_id)     # 1.21.0: Chat safety counts start again each stream
                 elif was_live and not self.is_live:
                     log.info("Stream went offline - bot waiting")
             except asyncio.CancelledError:
@@ -2525,6 +2647,43 @@ class TwitchBot(commands.Bot):
         link = f"https://clips.twitch.tv/{cid}"
         self._last_clip = (time.time(), link)
         return link, None
+
+    # ---------- 1.21.0: Channel points ----------
+
+    async def _points_loop(self) -> None:
+        """Twitch's rewards follow the Channel points page: at start, after every change on the page (or the Arena
+        switched on/off, the language), and every 15 minutes (a reward deleted on Twitch comes back)."""
+        await asyncio.sleep(3)
+        while True:
+            try:
+                cfg = points.cfg_of(self.store)
+                made = any(((self.store.get("points_twitch") or {}).get("ids") or {}).values())
+                if cfg["on"] or made:
+                    if not points.has_scope(auth.load_token() or {}):
+                        points._note(self.store, dict(self.store.get("points_twitch") or {}), dict((self.store.get("points_twitch") or {}).get("ids") or {}), "scopes")
+                    else:
+                        problem = await points.sync(self.store, self.points_tw)
+                        if problem:
+                            log.warning("Channel points: Twitch's rewards couldn't be updated (%s)", problem)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Channel points: sync failed")
+            try:
+                await asyncio.wait_for(self.points_wake.wait(), timeout=900)
+                await asyncio.sleep(1.5)            # (several quick changes on the page: one update)
+            except asyncio.TimeoutError:
+                pass
+            self.points_wake.clear()
+
+    async def event_custom_redemption_add(self, payload) -> None:
+        """A viewer bought a reward. Only the app's own rewards are acted on; the streamer's other rewards are left alone."""
+        try:
+            kind = points.kind_of(self.store, getattr(getattr(payload, "reward", None), "id", "")) if servermode.allows("points") else None
+            if kind:
+                await points.redeem(self, kind, payload)
+        except Exception:
+            log.exception("Channel points: a redemption failed")
 
     async def event_stream_online(self, payload) -> None:
         self._live_wake.set()

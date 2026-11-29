@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.21.0
+- **Chat safety (keeps the bot and your Twitch account safe from Twitch's limits).** Every chat message now passes one gate before it goes to Twitch: replies, events, timers, games, giveaways, greetings, channel points and Voice, from your own account and from bot accounts.
+  - **Speed:** stays under Twitch's official limits with room to spare: 15 messages per 30 seconds and at least 1.2 s apart where the account isn't the broadcaster or a moderator; 80 per 30 seconds and 0.5 s apart where it is. What you type yourself counts too.
+  - **Repeats:** the same message in the same channel within 30 seconds is sent once. A bot account serving several of your channels doesn't send the same text to two of them within a minute.
+  - **Order:** giveaway winners, game rounds, channel points and Voice go first, then command replies, events, greetings, and timers last. A message that would arrive too late is dropped instead.
+  - **Floods become one message:** many follows at once (a follow-bot attack) or many first-time chatters at once (a raid) get one combined "Thanks for the follows @a, @b and 12 more!" / "Welcome @a, @b!" after the first three.
+  - **Twitch says "too fast":** the bot sends at half speed for 3 minutes (three times in 10 minutes: a 1-minute pause) and tells you once.
+  - **You can see it:** a Chat safety line on the Dashboard ("All good", or what was held back this stream and why), and held messages in Logs › Bot.
+- **Bot account page: "Why a bot account is safer".** A short note explains it: your own account stays out of trouble, viewers see what's automatic, and as a moderator it can send 5 times more messages and chat modes never block it (with the /mod tip).
+- **Reconnecting slows down after errors:** 10 s, 30 s, 1 min, 2 min, then 5 min between tries (the Reconnect button still works at once). A bot that ran fine for 10 minutes starts again from 10 s.
+- **Game Radar "Change it by itself" only switches while the game is the window in front** (a game left open while you chat no longer changes your category).
+- **Website:** the privacy page now lists everything the app and fqpnbot.com keep or send, and channels that stopped using the app are forgotten after 6 months. Fixed a small script error on the privacy and terms pages.
+- **Channel points (new page in the sidebar, under Giveaways).** The app adds its own rewards to your Twitch channel and carries them out when a viewer buys one (your other rewards are never touched):
+  - **Something falls:** a random object (meteor, anvil, piano, safe, cow, watermelon; never the same twice in a row) drops on a random spot of the Arena, with a warning circle first, and knocks out everyone under it.
+  - **Nuke:** a siren, a bomb from the sky, then a soft see-through mushroom cloud: everyone in the Arena is knocked out and can !spawn again.
+  - **VIP for the stream:** the viewer gets VIP (a line in chat says so) and the app takes it back 30 minutes after the stream ends (a short drop keeps it; it also works if the app was closed when the stream ended).
+  - Each reward has its price, its own switch, a wait between redemptions (Something falls, Nuke) or how many per stream (VIP), and **Try it** (plays it in the Arena from a made-up viewer, no points). One switch turns them all on or off; off means hidden on Twitch (nothing is ever deleted there). The two Arena rewards are hidden on Twitch while the Arena is off.
+  - Refunds: bought while the Arena is off or its overlay isn't open in OBS, or VIP refused (already VIP, a mod, no VIP spots left): the viewer gets the points back (and for VIP a line in chat says why).
+  - The page says what's going on: on your channel, adding them, or what's wrong (log in again for the new permission, not Affiliate/Partner, a reward with the same name already there (the app then adds "(Arena)" to the name), too many rewards, can't reach Twitch).
+  - The settings are in a backup; the rewards' ids on Twitch and the VIPs given are not (they belong to that channel).
+  - Needs one more Twitch permission (manage channel points rewards): log out and in again once.
+- **New mini game «عواصم» (Capitals).** The bot posts a country (write its capital) or a capital (write its country); the first right answer wins. Easy (Arab countries and the best-known), Medium, Hard (far-away and tricky ones like Turkey: Ankara) or Mixed, and the question can be one way, the other, or random. No country comes back until every one of the level was asked. Common spellings and English names count. It has its own leaderboard tab (app, public page) and works with «لعبه؟», the random game every N minutes, and Voice.
+- **More in every game:** «سؤال» about 360 questions (+95), «لغز» about 100 riddles, «ترجم» about 340 words, «ضد» about 150 pairs, «ايموجي» about 150 puzzles, «الدخيل» 4 new groups, bigger groups and 9 new Hard sets, and more words for «رتب», «عكس» and «حروف».
+- **New variable $(lastgame):** the game you played the longest last stream (from your Twitch category; while offline, the stream that just ended). $(lastgame all) lists every game of that stream, longest first. A short drop (back within 10 minutes) counts as the same stream.
+- **Export commands:** Share › Export commands saves every command to a file (with its $(count) numbers). Import commands › From a file brings them back on any PC exactly as they were, through the same "Choose" step as Nightbot and StreamElements.
+- **Your public page keeps itself fresh.** fqpnbot.com/<channel> quietly checks for your newest commands and leaderboards every 3 minutes (and when a visitor comes back to the tab), and redraws only what changed: no reload, no flash, the search text, the open tab and the scroll stay. A new command or a changed leaderboard row glows for a moment.
+
 ## 1.20.0
 - **Installer:** every part of the app is packed in for sure, also the parts loaded only when first used (Cloud backup, Game Radar, bringing the window to the front).
 - **Editor link works while your app is closed.** The website now keeps the editor's latest copy itself: they keep editing with no waiting, a reload (or another editor) sees their changes at once, and the bar on their page says the app is closed. Several saves of the same tool while the app is closed become one change, so nothing is refused when the app opens and takes them all (before, a second save of the same tool was refused as "changed in the app meanwhile"). The app tells the website it is open at most every 30 s.

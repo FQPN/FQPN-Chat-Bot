@@ -197,6 +197,7 @@ GAME_WORDS = {      # every way a game gets called: the short name, the card's n
                  "عكسها", "ضدها"],
     "oddone": ["odd one out", "odd one", "odd", "the odd one", "dakheel", "dakhil", "الدخيل", "دخيل", "الكلمه الدخيله",
                "الدخيله", "مين الدخيل", "وش الدخيل", "الغريب"],
+    "capitals": ["capitals", "capital", "capital cities", "awasim", "عواصم", "العواصم", "عاصمه", "العاصمه", "عواصم الدول"],   # 1.21.0
 }
 EXTRA_GAMES = {}     # the streamer's own game commands (Mini games > settings), set by core/voice.py: {"name": "letters"}
 

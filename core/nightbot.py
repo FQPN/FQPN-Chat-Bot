@@ -296,6 +296,9 @@ def apply(existing: dict, rows: list) -> tuple:
         cmds[name]["aliases"] = list(dict.fromkeys(a for a in extra if a and a != name and a not in names_now))[:10]
         if r.get("as_reply"):
             cmds[name]["reply"] = True       # (StreamElements' "reply" type: answers as a reply to the viewer)
+        if isinstance(r.get("full"), dict):  # 1.21.0: from an exported commands file: the whole command, as it was
+            full = {k: v for k, v in r["full"].items() if k != "aliases"}
+            cmds[name] = dict(full, aliases=cmds[name]["aliases"])
         if not r.get("works", True):
             done["off"].append(name)
     for r in rows:                                      # Nightbot aliases: another name of the command they run

@@ -349,6 +349,7 @@ class Context:
     world_fetch: Callable[[str], Awaitable[dict]] = world.get_json
     viewer_stat: Callable[[str | None, str], int] | None = None   # 1.18.0: $(watchtime) / $(messages) (login None = the viewer)
     playing: Callable[[], dict | None] | None = None              # 1.20.0: Game Radar, the game open on the PC ($(gameinfo))
+    last_game: Callable | None = None                             # 1.21.0: $(lastgame) (every=False, lang)
 
     @property
     def args(self) -> list[str]:
@@ -477,6 +478,10 @@ async def expand(template: str, ctx: Context) -> str:
             from . import gameradar
             g = ctx.playing() if ctx.playing else None
             return gameradar.info_text(g, ctx.lang) if key == "gameinfo" else gameradar.name_text(g, ctx.lang)
+        if key == "lastgame":                       # 1.21.0: the game played the longest last stream ("all": every game)
+            if not ctx.last_game:
+                return "(ما فيه بث سابق محفوظ)" if ctx.lang == "ar" else "(no earlier stream saved yet)"
+            return ctx.last_game(arg.strip().lower() in ("all", "كل", "الكل"), ctx.lang)
         if key == "random.chatter":
             return (ctx.random_chatter() if ctx.random_chatter else "") or ctx.user
         if key == "clip":                  # 1.15.0 (owner): makes a Twitch clip of the last moments and gives its link

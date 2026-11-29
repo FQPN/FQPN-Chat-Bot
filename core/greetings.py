@@ -33,12 +33,13 @@ def has_entry(greetings: dict, login: str) -> bool:
     return any(str(item.get("user", "")).lower() == login for item in greetings.get("users", []))
 
 
-def developer_messages(greetings: dict, login: str, user_id, owner_id) -> list[str]:
+def developer_messages(greetings: dict, login: str, user_id, owner_id, off=()) -> list[str]:
     """The default developer greeting, for a developer the channel has not set its own greeting for.
     Nothing when greetings are switched off, when it is the channel's own account, or when the channel has a greeting for them
     (their own greeting is then sent by messages_for, so nobody is greeted twice)."""
     uid = str(user_id or "")
-    if uid not in DEVELOPERS or uid == str(owner_id or "") or not greetings.get("enabled", True) or has_entry(greetings, login):
+    if uid not in DEVELOPERS or uid in {str(x) for x in (off or ())} or uid == str(owner_id or "") \
+            or not greetings.get("enabled", True) or has_entry(greetings, login):   # (1.21.0: `off` = developers who turned theirs off)
         return []
     return [DEVELOPER_GREETINGS.get(uid, DEVELOPER_GREETING)]
 

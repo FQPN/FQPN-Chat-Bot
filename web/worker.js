@@ -12,6 +12,7 @@
 //   GET    /api/list/<channel>  the same list as JSON
 //   PUT    /api/list            save your list    (Authorization: OAuth <your Twitch login token from the app>)
 //   DELETE /api/list            remove your list  (same)
+//   PUT    /api/dev/greet       developers only: {on} their greeting in users' channels (the apps learn it from /api/seen)
 //   PUT    /api/seen            "this channel uses the app, version X" (once a day from every app; same login check)
 //   GET    /api/dev/users       the users list, ONLY for the app's developers (their Twitch login, checked by user ID)
 //   PUT    /api/dev/ban         ban / unban a channel from using the app (developers only)
@@ -24,8 +25,8 @@ const MAX_NAME = 60;
 const MAX_BODY = 256 * 1024;   // bytes (1.13.0: 64 -> 256 KB, each command can carry a short example)
 const MAX_EX = 100;             // 1.13.0: an example reply, at most this many characters
 const BI_KEYS = ["commands", "title", "game", "app", "addcom", "editcom", "delcom"];
-const GAME_ROWS = { letters: ["start", "approve"], scramble: ["start"], emoji: ["start"], reverse: ["start"], math: ["start"], ladder: ["start"], trivia: ["start"], riddle: ["start"], translate: ["start"], opposite: ["start"], oddone: ["start"], shared: ["wins", "top", "random", "list"] };
-const LB_KEYS = ["l", "u", "e", "r", "m", "s", "q", "g", "t", "o", "d"];      // 1.15.0: + الدخيل      // 1.15.0: + لغز, ترجم, ضد          // 1.14.0: حروف, رتب, ايموجي, عكس, احسب
+const GAME_ROWS = { letters: ["start", "approve"], scramble: ["start"], emoji: ["start"], reverse: ["start"], math: ["start"], ladder: ["start"], trivia: ["start"], riddle: ["start"], translate: ["start"], opposite: ["start"], oddone: ["start"], capitals: ["start"], shared: ["wins", "top", "random", "list"] };
+const LB_KEYS = ["l", "u", "e", "r", "m", "s", "q", "g", "t", "o", "d", "c"];   // 1.21.0: + عواصم      // 1.15.0: + الدخيل      // 1.15.0: + لغز, ترجم, ضد          // 1.14.0: حروف, رتب, ايموجي, عكس, احسب
 const MIN_GAP = 5;             // seconds between two saves of the same channel
 const PERMS = ["everyone", "subscriber", "vip", "moderator", "broadcaster"];
 const LOGIN_RE = /^[a-z0-9_]{1,25}$/;
@@ -84,6 +85,7 @@ async function setup(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS blocked (who TEXT PRIMARY KEY, note TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS bans (user_id TEXT PRIMARY KEY, login TEXT, at INTEGER NOT NULL, by TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS support (user_id TEXT NOT NULL, at INTEGER NOT NULL)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS dev_prefs (user_id TEXT PRIMARY KEY, greet INTEGER NOT NULL, at INTEGER NOT NULL)"),   // 1.21.0
     db.prepare("CREATE INDEX IF NOT EXISTS support_at ON support(at)"),
     db.prepare("CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, login TEXT NOT NULL, display TEXT, version TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL)"),
     // 1.18.0: a channel's banner on its public page (one picture, chosen in the app; base64)
@@ -115,6 +117,7 @@ export default {
 async function handle(req, env) {
   const url = new URL(req.url);
   const path = url.pathname;
+  if (path === "/api/server/pickup" || path.startsWith("/api/web/")) return web(req, env, url);     // 1.22.0: the web version (sign-in)
   if (path === "/api/list") {
     if (req.method === "PUT") return saveList(req, env, url);
     if (req.method === "DELETE") return deleteList(req, env);
@@ -142,6 +145,10 @@ async function handle(req, env) {
     if (req.method !== "GET") return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
     return devUsers(req, env);
   }
+  if (path === "/api/dev/greet") {                // 1.21.0: a developer turns their greeting in users' channels on or off
+    if (req.method !== "PUT") return json({ error: "Method not allowed." }, 405, { Allow: "PUT" });
+    return devGreet(req, env);
+  }
   if (path === "/api/dev/ban") {
     if (req.method !== "PUT") return json({ error: "Method not allowed." }, 405, { Allow: "PUT" });
     return devBan(req, env);
@@ -151,8 +158,11 @@ async function handle(req, env) {
   }
   if (path === "/nightbot/start" || path === "/nightbot/callback" || path === "/api/nightbot/token") return nightbot(req, env, url);   // 1.17.0
   if (path === "/gdrive/start" || path === "/gdrive/callback" || path === "/api/gdrive/token" || path === "/api/gdrive/refresh") return gdrive(req, env, url);   // 1.20.0: Cloud backup
+  if ((path === "/dashboard" || path.startsWith("/dashboard/b/")) && webMode(env)) return webDash(req, env, url);   // 1.22.0 step 3
   if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
-  if (path === "/") return page(homeBody(url.origin, await latest(), await userCount(env)), "FQPN's Chat Bot · Twitch moderation chat bot", 200, 600);
+  if (path === "/") return webMode(env)
+    ? page(homeBody(url.origin, await latest(), await userCount(env)) + `<div id="webon" data-mode="${webMode(env)}" hidden></div>`, "FQPN's Chat Bot · Twitch moderation chat bot", 200, 600, null, CLIENT + WEB_JS, "connect-src 'self'; ")
+    : page(homeBody(url.origin, await latest(), await userCount(env)), "FQPN's Chat Bot · Twitch moderation chat bot", 200, 600);
   if (path === "/variables" || path === "/variables/") return page(varsBody(), "Variables · FQPN's Chat Bot: Twitch bot variables in Arabic and English", 200, 600, { vars: 1 });   // 1.17.0
   if (path === "/download/windows" || path === "/download") {
     const l = await latest();                      // the newest installer, or the releases page when GitHub can't be reached
@@ -164,7 +174,7 @@ async function handle(req, env) {
              : json({ error: "GitHub can't be reached right now.", releases: RELEASES }, 503, CORS);
   }
   if (path === "/robots.txt") return new Response("User-agent: *\nAllow: /\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
-  if (path === "/favicon.ico" || path === "/favicon.png") {
+  if (path === "/favicon.ico" || path === "/favicon.png" || path === "/icon.ico") {
     return new Response(logoBytes(), { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
   }
 
@@ -239,7 +249,7 @@ async function handle(req, env) {
     const row = await env.DB.prepare("SELECT * FROM lists WHERE login = ?").bind(login).first();
     if (!row) return page(missingBody(login), "Not found", 404, 30);
     const view = publicView(row, await bannerOf(env, login));
-    return page(listBody(view), (view.display || login) + (tab === "lb" ? " · leaderboard" : tab === "first" ? " · first in chat" : " · commands"), 200, 30, { ...view, tab });
+    return page(listBody(view), (view.display || login) + (tab === "lb" ? " · leaderboard" : tab === "first" ? " · first in chat" : " · commands"), 200, 30, { ...view, tab }, CLIENT, "connect-src 'self'; ");   // 1.21.0: the page fetches its own fresh copy
   }
   return page(missingBody(""), "Not found", 404, 60);
 }
@@ -503,21 +513,33 @@ async function deletePanel(req, env) {
 
 function legalBody(kind) {                 // 1.18.0: the privacy policy and terms (the Twitch panel needs both)
   const P = {
-    privacy: { t: "Privacy policy", ta: "سياسة الخصوصية", en: [
+    privacy: { t: "Privacy policy", ta: "سياسة الخصوصية", en: [      // 1.21.0: everything the app and the website keep or send
       "This covers FQPN's Chat Bot (the Windows app), fqpnbot.com, and the FQPN Leaderboard panel on Twitch.",
-      "The app runs on the streamer's own PC and keeps its data there. It only sends to fqpnbot.com what the streamer switches on: the public command list, the page's banner, and the Twitch panel's leaderboards.",
+      "The app runs on the streamer's own PC and keeps its data there: commands, settings, logs, and what it counts from the channel's own chat (viewers' names, messages, watch time, mini game wins, follow dates). It is never sold, and only leaves the PC as described below.",
+      "Always: about once a day the app tells fqpnbot.com which channel uses it and the app version, so the developers know which channels use the app and can stop abuse. A channel that hasn't used the app for 6 months is forgotten.",
+      "To prove which channel is talking, the app sends its Twitch login with each request to fqpnbot.com. The website only asks Twitch whose login it is and never keeps it.",
+      "Only what the streamer switches on: the public command list and the page's banner; the Twitch panel's leaderboards; the editor link (a copy of the commands and settings being edited and the changes waiting for the app, removed when the link is turned off); the Nightbot and StreamElements import (their sign-in is kept for at most 10 minutes).",
+      "Only when the streamer presses Send on the Support page: their message, pictures and the end of the app's log file (it can include viewers' names from chat) go to the developers' Discord. The website keeps only when it was sent, for a day.",
       "The Twitch panel shows, for one channel: viewers' Twitch names, their public Twitch profile pictures, and their numbers (watch time, chat messages, mini game wins, First in chat). These come from the streamer's app, which counts them from the channel's own chat.",
       "The panel collects nothing from viewers. It asks Twitch which channel it is on, to show that channel's leaderboard. If a viewer presses \"Show my place\", Twitch tells the panel their user ID inside their own browser so their row can be highlighted; it is not sent anywhere or stored.",
       "The leaderboards are kept on fqpnbot.com (Cloudflare) until the streamer switches the panel off in the app, which removes them. No ads, no trackers, and nothing is sold or shared.",
       "Cloud backup with Google Drive (only if the streamer turns it on): the app asks Google for the drive.file permission, so it can only see and change the backup files it made itself, in the folder \"FQPN's Chat Bot backups\" in the streamer's own Drive, never any other file. The backups go straight from the streamer's PC to their Drive; fqpnbot.com only helps with the sign-in and keeps nothing (the sign-in code is deleted within 10 minutes). Backups never hold Twitch logins or keys. Disconnecting in the app removes the app's access. FQPN's Chat Bot's use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.",
+      "The website version (only for streamers who sign in on fqpnbot.com with Twitch): their bot runs on our server instead of their PC, so the same data as above (commands, settings, logs and what it counts from their chat) is kept on that server, and their Twitch login is kept there to run the bot. The website keeps a sign-in cookie (only a random code; the site saves its fingerprint, never the code itself) for 30 days, and passes the Twitch login to the server within minutes, then deletes it. Removing the app under Twitch Settings › Connections stops the bot on the server too.",
+      "Streamers can stop all of this at any time: switching a feature off removes its data from fqpnbot.com, and removing \"FQPN's Chat Bot\" under Twitch Settings › Connections stops the app's access to their account.",
       "Questions or a request to remove your name: write to the streamer of the channel, or to FQPN on Twitch (twitch.tv/fqpn_)."], ar: [
       "تشمل هذي الصفحة برنامج FQPN's Chat Bot على ويندوز، وموقع fqpnbot.com، وبانل FQPN Leaderboard في تويتش.",
-      "البرنامج يشتغل على جهاز الستريمر ويحفظ بياناته عنده. ما يرسل لـ fqpnbot.com إلا اللي يشغّله الستريمر: قائمة الأوامر، بانر الصفحة، وترتيب بانل تويتش.",
+      "البرنامج يشتغل على جهاز الستريمر ويحفظ بياناته عنده: الأوامر، الإعدادات، السجلات، واللي يحسبه من شات القناة نفسها (أسماء المشاهدين، رسائلهم، وقت المشاهدة، الفوز بالألعاب، تواريخ المتابعة). ما ينباع أبداً، وما يطلع من الجهاز إلا مثل ما هو مكتوب تحت.",
+      "دايماً: تقريباً مرة باليوم البرنامج يقول لـ fqpnbot.com أي قناة تستخدمه ونسخة البرنامج، عشان المطورين يعرفون القنوات اللي تستخدمه ويقدرون يوقفون الإساءة. القناة اللي ما استخدمت البرنامج 6 شهور تنمسح.",
+      "عشان يثبت أي قناة تكلّم الموقع، البرنامج يرسل تسجيل دخول تويتش حقه مع كل طلب لـ fqpnbot.com. الموقع بس يسأل تويتش لمين هذا التسجيل، وما يحفظه أبداً.",
+      "بس اللي يشغّله الستريمر: قائمة الأوامر وبانر الصفحة؛ ترتيب بانل تويتش؛ رابط التعديل (نسخة من الأوامر والإعدادات اللي تتعدل والتعديلات اللي تنتظر البرنامج، وتنمسح لما ينطفي الرابط)؛ والاستيراد من نايت بوت وStreamElements (تسجيل دخولهم ينحفظ 10 دقايق بالكثير).",
+      "بس لما يضغط الستريمر «إرسال» في صفحة الدعم: رسالته، صوره، وآخر جزء من ملف سجل البرنامج (ممكن يكون فيه أسماء مشاهدين من الشات) تروح لديسكورد المطورين. الموقع يحفظ بس وقت الإرسال، ليوم واحد.",
       "بانل تويتش يعرض لقناة وحدة: أسماء المشاهدين في تويتش، صورهم العامة، وأرقامهم (وقت المشاهدة، الرسائل، الفوز بالألعاب، أول في الشات). تجي من برنامج الستريمر اللي يحسبها من شات القناة نفسها.",
       "البانل ما يجمع شي من المشاهدين. يسأل تويتش هو في أي قناة عشان يعرض ترتيبها. ولو ضغط المشاهد «اعرض مكاني»، تويتش يعطي البانل رقم حسابه داخل متصفحه بس عشان يبيّن صفه، وما ينرسل لأي مكان ولا ينحفظ.",
       "الترتيب محفوظ في fqpnbot.com (Cloudflare) لين يطفّي الستريمر البانل من البرنامج، وقتها ينحذف. ما فيه إعلانات ولا تتبّع، ولا ينباع ولا ينشارك شي.",
-      "النسخ السحابي في Google Drive (بس إذا شغّله الستريمر): البرنامج يطلب من Google صلاحية ⁦drive.file⁩، يعني يشوف ويعدّل بس ملفات النسخ اللي سوّاها هو، في مجلد ⁦\"FQPN's Chat Bot backups\"⁩ في درايف الستريمر نفسه، وأبداً أي ملف ثاني. النسخ تروح مباشرة من جهاز الستريمر لدرايفه؛ fqpnbot.com يساعد بس في تسجيل الدخول وما يحفظ شي (رمز الدخول ينحذف خلال 10 دقايق). النسخ ما فيها أبداً تسجيل دخول تويتش أو مفاتيح. الفصل من البرنامج يشيل صلاحية البرنامج.",
-      "لأي سؤال أو طلب حذف اسمك: كلّم ستريمر القناة، أو FQPN في تويتش ⁦(twitch.tv/fqpn_)⁩."] },
+      "النسخ السحابي في Google Drive (بس إذا شغّله الستريمر): البرنامج يطلب من Google صلاحية \u2066drive.file\u2069، يعني يشوف ويعدّل بس ملفات النسخ اللي سوّاها هو، في مجلد \u2066\"FQPN's Chat Bot backups\"\u2069 في درايف الستريمر نفسه، وأبداً أي ملف ثاني. النسخ تروح مباشرة من جهاز الستريمر لدرايفه؛ fqpnbot.com يساعد بس في تسجيل الدخول وما يحفظ شي (رمز الدخول ينحذف خلال 10 دقايق). النسخ ما فيها أبداً تسجيل دخول تويتش أو مفاتيح. الفصل من البرنامج يشيل صلاحية البرنامج.",
+      "نسخة الموقع (بس للستريمر اللي يسجّل دخوله في fqpnbot.com بتويتش): البوت حقه يشتغل على سيرفرنا بدل جهازه، فنفس البيانات اللي فوق (الأوامر، الإعدادات، السجلات، واللي يحسبه من الشات) تنحفظ على السيرفر، وتسجيل دخول تويتش حقه ينحفظ هناك عشان يشغّل البوت. الموقع يحفظ كوكي تسجيل دخول (كود عشوائي بس؛ الموقع يحفظ بصمته وما يحفظ الكود نفسه) لمدة 30 يوم، ويوصّل تسجيل دخول تويتش للسيرفر خلال دقايق وبعدها يمسحه. إزالة البرنامج من إعدادات تويتش › الاتصالات توقف البوت على السيرفر بعد.",
+      "الستريمر يقدر يوقف كل هذا بأي وقت: إطفاء أي ميزة يمسح بياناتها من fqpnbot.com، وإزالة \u2066\"FQPN's Chat Bot\"\u2069 من إعدادات تويتش › الاتصالات يوقف وصول البرنامج لحسابه.",
+      "لأي سؤال أو طلب حذف اسمك: كلّم ستريمر القناة، أو FQPN في تويتش \u2066(twitch.tv/fqpn_)\u2069."] },
     terms: { t: "Terms of use", ta: "شروط الاستخدام", en: [
       "FQPN's Chat Bot, fqpnbot.com and the FQPN Leaderboard panel are free to use.",
       "They are provided as they are, without any guarantee. We do our best to keep them working, but they may change, pause or stop.",
@@ -560,14 +582,35 @@ async function saveSeen(req, env) {
   const row = await env.DB.prepare("SELECT last_seen, version FROM seen WHERE user_id = ?").bind(who.userId).first();
   // 1.15.0: a NEW version is always saved at once (an update shows on the developers' Users page right away);
   // the same version is still counted at most once an hour
-  if (row && now - row.last_seen < SEEN_GAP && row.version === version) return json({ ok: true, counted: false, banned }, 429, { "Retry-After": String(SEEN_GAP) });
+  const dev_greet_off = await greetOff(env);       // 1.21.0: developers who turned their greeting in users' channels off
+  if (row && now - row.last_seen < SEEN_GAP && row.version === version) return json({ ok: true, counted: false, banned, dev_greet_off }, 429, { "Retry-After": String(SEEN_GAP) });
   const p = await profile(who);
   await env.DB.prepare("INSERT INTO seen (user_id, login, display, version, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?) " +
                        "ON CONFLICT(user_id) DO UPDATE SET login = excluded.login, display = excluded.display, version = excluded.version, last_seen = excluded.last_seen")
     .bind(who.userId, who.login, p.display || who.login, version, now, now).run();
-  return json({ ok: true, counted: true, banned });
+  if (Math.random() < 0.02)       // 1.21.0: channels that stopped using the app are forgotten after 6 months
+    await env.DB.prepare("DELETE FROM seen WHERE last_seen < ?").bind(now - SEEN_FORGET).run();
+  return json({ ok: true, counted: true, banned, dev_greet_off });
 }
 
+async function greetOff(env) {
+  const rows = (await env.DB.prepare("SELECT user_id FROM dev_prefs WHERE greet = 0").all()).results || [];
+  return rows.map((r) => String(r.user_id)).filter((u) => DEVELOPERS.has(u));
+}
+
+async function devGreet(req, env) {
+  const d = await devWho(req, env);
+  if (d.res) return d.res;
+  let body;
+  try { body = JSON.parse(await req.text()); } catch { return json({ error: "The request couldn't be read." }, 400); }
+  if (!body || typeof body.on !== "boolean") return json({ error: "The request couldn't be read." }, 400);
+  await setup(env.DB);
+  await env.DB.prepare("INSERT INTO dev_prefs (user_id, greet, at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET greet = excluded.greet, at = excluded.at")
+    .bind(d.who.userId, body.on ? 1 : 0, Math.floor(Date.now() / 1000)).run();
+  return json({ ok: true, greet: body.on });
+}
+
+const SEEN_FORGET = 183 * 86400;
 // ---- Support (1.11.0): the app's Support page -> here -> the developers' Discord channel
 const SUPPORT = { text: 2000, contact: 50, images: 4, imageBytes: 4 * 1024 * 1024, allBytes: 8 * 1024 * 1024, logBytes: 256 * 1024,
                   perHour: 5, allPerHour: 120 };
@@ -951,7 +994,7 @@ $("edform").addEventListener("submit",async function(e){e.preventDefault();err("
   if(!r.ok){err("eferr",r.d.error||t("ed_net"));return}$("edform").hidden=true;EDIT=null;toast(t("ed_sent"));load()});
 function start(){$("edlogin").hidden=true;$("edmain").hidden=false;load();setInterval(left,30000)}
 var q=$("q");q.placeholder=t("search");
-$("lang").addEventListener("click",function(){setTimeout(function(){draw2();left();q.placeholder=t("search")},0)});   // the lists follow the language
+if($("lang"))$("lang").addEventListener("click",function(){setTimeout(function(){draw2();left();q.placeholder=t("search")},0)});   // the lists follow the language
 if(SID)location.replace(location.pathname.replace(/\\/$/,"")+"/app");
 })();
 `;
@@ -976,7 +1019,8 @@ async function devUsers(req, env) {
                                      "(l.login IS NOT NULL) AS has_list FROM seen s LEFT JOIN bans b ON b.user_id = s.user_id " +
                                      "LEFT JOIN lists l ON l.login = s.login ORDER BY s.last_seen DESC").all()).results || [];
   const live = await liveNow(d.who, rows.map((r) => String(r.user_id)));     // 1.14.0: who is live right now (null: Twitch didn't answer)
-  return json({ now: Math.floor(Date.now() / 1000), live_checked: live !== null, users: rows.map((r) => {
+  const gp = await env.DB.prepare("SELECT greet FROM dev_prefs WHERE user_id = ?").bind(d.who.userId).first();
+  return json({ now: Math.floor(Date.now() / 1000), live_checked: live !== null, greet: !gp || !!gp.greet, users: rows.map((r) => {
     const l = live && live.get(String(r.user_id));
     return { ...r, banned: !!r.banned, developer: DEVELOPERS.has(String(r.user_id)), has_list: !!r.has_list,
              live: live === null ? null : !!l, viewers: l ? l.viewers : 0, game: l ? l.game : "", live_since: l ? l.since : 0 };
@@ -1173,7 +1217,7 @@ function page(body, title, status, maxAge, data, script = CLIENT, cspExtra = "")
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=Tajawal:wght@400;500;700&display=swap">
-<style nonce="${nonce}">${CSS}${data && HEX_RE.test(String(data.accent || "")) ? ":root{--red2:" + data.accent + ";--glow1:color-mix(in srgb," + data.accent + " 42%,transparent);--glow2:color-mix(in srgb," + data.accent + " 24%,transparent)}" +
+<style nonce="${nonce}">${CSS}${WEB_CSS}${data && HEX_RE.test(String(data.accent || "")) ? ":root{--red2:" + data.accent + ";--glow1:color-mix(in srgb," + data.accent + " 42%,transparent);--glow2:color-mix(in srgb," + data.accent + " 24%,transparent)}" +
   "@media (prefers-color-scheme:light){:root{--glow1:color-mix(in srgb," + data.accent + " 16%,transparent);--glow2:color-mix(in srgb," + data.accent + " 9%,transparent)}}" : ""}</style>
 </head>
 <body>
@@ -1200,7 +1244,7 @@ const TEXT = {
   en: {
     commands: "Commands", count: "{n} commands", count1: "1 command", count2: "2 commands", count_few: "{n} commands", search: "Search commands", none: "No commands match your search.",
     empty: "This channel has no public commands yet.", copy: "Click a command to copy it.", copied: "Copied {c}",
-    g_builtin: "Built-in commands", g_games: "Mini games", bd_commands: "Links to this page with every command.", bd_title: "Shows the stream title. Moderators change it by writing a new title after it.", bd_game: "Shows the game. Moderators change it by writing a game name after it.", bd_app: "Says which app runs this chat bot.", bd_addcom: "Moderators add a new command from chat.", bd_editcom: "Moderators change a command's reply from chat.", bd_delcom: "Moderators delete a command from chat.", gd_letters_start: "Starts a Letters round: be the first to write a word from the category that starts with the given letter.", gd_letters_approve: "Moderators accept a word the bot didn't know, and that viewer wins the round.", gd_scramble_start: "Starts a word scramble: the first to write the word in the right order wins.", gd_shared_wins: "Shows how many rounds you've won.", gd_shared_top: "Sends the link to the games leaderboard.", gd_emoji_start: "Starts «ايموجي»: guess the word from the emojis; the first right answer wins.", gd_reverse_start: "Starts «عكس»: a word written backwards; the first to write it the right way wins.", gd_math_start: "Starts «احسب»: a quick sum; the first right answer wins.", gd_ladder_start: "Starts «سلم»: the fastest to write a few words starting with a letter wins.", gd_trivia_start: "Starts «سؤال»: an easy question; the first viewer to write the right answer wins.", gd_riddle_start: "Starts «لغز»: an easy riddle; the first viewer to write the answer wins.", gd_translate_start: "Starts «ترجم»: a word to translate; the first viewer to write it in the other language wins.", gd_opposite_start: "Starts «ضد»: a word; the first viewer to write its opposite wins.", gd_oddone_start: "Starts «الدخيل»: 4 words; the first viewer to write the one that doesn't belong wins.", gd_shared_random: "Starts a round of a random game.", gd_shared_list: "Lists the commands of the games that are on.", bi_who: "Built in to FQPN's Chat Bot · {w} can use it", g_everyone: "Everyone", g_subscriber: "Subscribers", g_vip: "VIPs", g_moderator: "Moderators", g_broadcaster: "Broadcaster",
+    g_builtin: "Built-in commands", g_games: "Mini games", bd_commands: "Links to this page with every command.", bd_title: "Shows the stream title. Moderators change it by writing a new title after it.", bd_game: "Shows the game. Moderators change it by writing a game name after it.", bd_app: "Says which app runs this chat bot.", bd_addcom: "Moderators add a new command from chat.", bd_editcom: "Moderators change a command's reply from chat.", bd_delcom: "Moderators delete a command from chat.", gd_letters_start: "Starts a Letters round: be the first to write a word from the category that starts with the given letter.", gd_letters_approve: "Moderators accept a word the bot didn't know, and that viewer wins the round.", gd_scramble_start: "Starts a word scramble: the first to write the word in the right order wins.", gd_shared_wins: "Shows how many rounds you've won.", gd_shared_top: "Sends the link to the games leaderboard.", gd_emoji_start: "Starts «ايموجي»: guess the word from the emojis; the first right answer wins.", gd_reverse_start: "Starts «عكس»: a word written backwards; the first to write it the right way wins.", gd_math_start: "Starts «احسب»: a quick sum; the first right answer wins.", gd_ladder_start: "Starts «سلم»: the fastest to write a few words starting with a letter wins.", gd_trivia_start: "Starts «سؤال»: an easy question; the first viewer to write the right answer wins.", gd_riddle_start: "Starts «لغز»: an easy riddle; the first viewer to write the answer wins.", gd_translate_start: "Starts «ترجم»: a word to translate; the first viewer to write it in the other language wins.", gd_opposite_start: "Starts «ضد»: a word; the first viewer to write its opposite wins.", gd_oddone_start: "Starts «الدخيل»: 4 words; the first viewer to write the one that doesn't belong wins.", gd_capitals_start: "Starts «عواصم»: a country or a capital; the first viewer to write the other one wins.", gd_shared_random: "Starts a round of a random game.", gd_shared_list: "Lists the commands of the games that are on.", bi_who: "Built in to FQPN's Chat Bot · {w} can use it", g_everyone: "Everyone", g_subscriber: "Subscribers", g_vip: "VIPs", g_moderator: "Moderators", g_broadcaster: "Broadcaster",
     updated: "Updated {t}", made: "Made with FQPN's Chat Bot", lang: "العربية",
     home_t: "Public command lists", home_d: "Streamers who use FQPN's Chat Bot can share their chat commands here. Open a link like {u} to see a channel's list.",
     miss_t: "No list here", miss_d: "There is no public command list for {c}. The streamer can switch it on in FQPN's Chat Bot, on the Commands page.",
@@ -1241,7 +1285,7 @@ const TEXT = {
     f4_t: "Greetings", f4_d: "A hello for the people you choose, once per stream, in your own words.",
     f5_t: "Blocklist", f5_d: "People the bot ignores: their commands get no answer.",
     f6_t: "Moderation", f6_d: "Filters for bad words in Arabic and English, links, caps, emotes, symbols and spam, and a log of what was done.",
-    f7_t: "Mini games", f7_d: "Eleven games, like «\u2068حروف\u2069», «\u2068سؤال\u2069» (easy, medium or hard questions), «\u2068الدخيل\u2069» and «\u2068ترجم\u2069», with «\u2068لعبه؟\u2069» for a random one, «\u2068العاب؟\u2069» for the list, and weekly, monthly and all-time leaderboards. You can fix anyone's wins.",
+    f7_t: "Mini games", f7_d: "Twelve games, like «\u2068حروف\u2069», «\u2068سؤال\u2069» (easy, medium or hard questions), «\u2068الدخيل\u2069», «\u2068ترجم\u2069» and «\u2068عواصم\u2069», with «\u2068لعبه؟\u2069» for a random one, «\u2068العاب؟\u2069» for the list, and weekly, monthly and all-time leaderboards. You can fix anyone's wins.",
     f8_t: "Test chat", f8_d: "Try every command, game and event reply as any viewer, without Twitch. With ready-made recipes.",
     f9_t: "Giveaways", f9_d: "Draw an active chatter, let viewers join with a keyword, or guess a number. Subscriber luck and rerolls.",
     f10_t: "Public command list", f10_d: "One link to a page with all your commands, an example of what each says, the games leaderboard and the longest First in chat streaks, under your Twitch banner.",
@@ -1296,7 +1340,7 @@ const TEXT = {
   ar: {
     commands: "الأوامر", count: "{n} أمر", count1: "أمر واحد", count2: "أمران", count_few: "{n} أوامر", search: "ابحث في الأوامر", none: "لا توجد أوامر تطابق بحثك.",
     empty: "لا توجد أوامر عامة لهذه القناة بعد.", copy: "اضغط على أمر لنسخه.", copied: "تم نسخ {c}",
-    g_builtin: "الأوامر المدمجة", g_games: "الألعاب", bd_commands: "رابط لهذه الصفحة بكل الأوامر.", bd_title: "يعرض عنوان البث. يغيّره المشرفون بكتابة عنوان جديد بعده.", bd_game: "يعرض اللعبة. يغيّرها المشرفون بكتابة اسم لعبة بعده.", bd_app: "يقول أي برنامج يشغّل هذا البوت.", bd_addcom: "يضيف المشرفون أمرًا جديدًا من الدردشة.", bd_editcom: "يغيّر المشرفون رد أمر من الدردشة.", bd_delcom: "يحذف المشرفون أمرًا من الدردشة.", gd_letters_start: "يبدأ جولة «حروف»: أول من يكتب كلمة من الفئة تبدأ بالحرف المعروض يفوز.", gd_letters_approve: "يقبل المشرفون كلمة لم يعرفها البوت، ويفوز ذلك المشاهد بالجولة.", gd_scramble_start: "يبدأ لعبة «رتّب»: أول من يكتب الكلمة بالترتيب الصحيح يفوز.", gd_shared_wins: "يعرض كم جولة فزت بها.", gd_shared_top: "يرسل رابط لوحة أوائل الألعاب.", gd_emoji_start: "يبدأ «ايموجي»: خمّن الكلمة من الإيموجي؛ أول جواب صحيح يفوز.", gd_reverse_start: "يبدأ «عكس»: كلمة مكتوبة بالعكس؛ أول من يكتبها صح يفوز.", gd_math_start: "يبدأ «احسب»: عملية حسابية سريعة؛ أول جواب صحيح يفوز.", gd_ladder_start: "يبدأ «سلم»: أسرع من يكتب عدة كلمات تبدأ بحرف يفوز.", gd_trivia_start: "يبدأ «سؤال»: سؤال سهل؛ أول مشاهد يكتب الجواب الصحيح يفوز.", gd_riddle_start: "يبدأ «لغز»: لغز سهل؛ أول مشاهد يكتب الجواب يفوز.", gd_translate_start: "يبدأ «ترجم»: كلمة للترجمة؛ أول مشاهد يكتبها باللغة الأخرى يفوز.", gd_opposite_start: "يبدأ «ضد»: كلمة؛ أول مشاهد يكتب ضدها يفوز.", gd_oddone_start: "يبدأ «الدخيل»: 4 كلمات؛ أول مشاهد يكتب الكلمة اللي ما تنتمي للباقي يفوز.", gd_shared_random: "يبدأ جولة من لعبة عشوائية.", gd_shared_list: "يعرض أوامر الألعاب المفعّلة.", bi_who: "مدمج في FQPN's Chat Bot · يستخدمه: {w}", g_everyone: "الجميع", g_subscriber: "المشتركون", g_vip: "VIP", g_moderator: "المشرفون", g_broadcaster: "صاحب القناة",
+    g_builtin: "الأوامر المدمجة", g_games: "الألعاب", bd_commands: "رابط لهذه الصفحة بكل الأوامر.", bd_title: "يعرض عنوان البث. يغيّره المشرفون بكتابة عنوان جديد بعده.", bd_game: "يعرض اللعبة. يغيّرها المشرفون بكتابة اسم لعبة بعده.", bd_app: "يقول أي برنامج يشغّل هذا البوت.", bd_addcom: "يضيف المشرفون أمرًا جديدًا من الدردشة.", bd_editcom: "يغيّر المشرفون رد أمر من الدردشة.", bd_delcom: "يحذف المشرفون أمرًا من الدردشة.", gd_letters_start: "يبدأ جولة «حروف»: أول من يكتب كلمة من الفئة تبدأ بالحرف المعروض يفوز.", gd_letters_approve: "يقبل المشرفون كلمة لم يعرفها البوت، ويفوز ذلك المشاهد بالجولة.", gd_scramble_start: "يبدأ لعبة «رتّب»: أول من يكتب الكلمة بالترتيب الصحيح يفوز.", gd_shared_wins: "يعرض كم جولة فزت بها.", gd_shared_top: "يرسل رابط لوحة أوائل الألعاب.", gd_emoji_start: "يبدأ «ايموجي»: خمّن الكلمة من الإيموجي؛ أول جواب صحيح يفوز.", gd_reverse_start: "يبدأ «عكس»: كلمة مكتوبة بالعكس؛ أول من يكتبها صح يفوز.", gd_math_start: "يبدأ «احسب»: عملية حسابية سريعة؛ أول جواب صحيح يفوز.", gd_ladder_start: "يبدأ «سلم»: أسرع من يكتب عدة كلمات تبدأ بحرف يفوز.", gd_trivia_start: "يبدأ «سؤال»: سؤال سهل؛ أول مشاهد يكتب الجواب الصحيح يفوز.", gd_riddle_start: "يبدأ «لغز»: لغز سهل؛ أول مشاهد يكتب الجواب يفوز.", gd_translate_start: "يبدأ «ترجم»: كلمة للترجمة؛ أول مشاهد يكتبها باللغة الأخرى يفوز.", gd_opposite_start: "يبدأ «ضد»: كلمة؛ أول مشاهد يكتب ضدها يفوز.", gd_oddone_start: "يبدأ «الدخيل»: 4 كلمات؛ أول مشاهد يكتب الكلمة اللي ما تنتمي للباقي يفوز.", gd_capitals_start: "يبدأ «عواصم»: دولة أو عاصمة؛ أول مشاهد يكتب الثانية يفوز.", gd_shared_random: "يبدأ جولة من لعبة عشوائية.", gd_shared_list: "يعرض أوامر الألعاب المفعّلة.", bi_who: "مدمج في FQPN's Chat Bot · يستخدمه: {w}", g_everyone: "الجميع", g_subscriber: "المشتركون", g_vip: "VIP", g_moderator: "المشرفون", g_broadcaster: "صاحب القناة",
     updated: "آخر تحديث {t}", made: "صُنعت باستخدام FQPN's Chat Bot", lang: "English",
     home_t: "قوائم الأوامر العامة", home_d: "يمكن لصنّاع المحتوى الذين يستخدمون FQPN's Chat Bot مشاركة أوامر الشات هنا. افتح رابطًا مثل {u} لرؤية قائمة القناة.",
     miss_t: "لا توجد قائمة هنا", miss_d: "لا توجد قائمة أوامر عامة لـ {c}. يمكن لصاحب القناة تفعيلها في FQPN's Chat Bot من صفحة الأوامر.",
@@ -1336,7 +1380,7 @@ const TEXT = {
     f4_t: "التحيات", f4_d: "ترحيب بمن تختارهم، مرة في كل بث، بكلماتك.",
     f5_t: "قائمة الحظر", f5_d: "أشخاص يتجاهلهم البوت: لا رد على أوامرهم.",
     f6_t: "الإشراف", f6_d: "فلاتر للكلمات السيئة بالعربية والإنجليزية والروابط والأحرف الكبيرة والإيموجي والرموز والسبام، وسجل لما حدث.",
-    f7_t: "الألعاب", f7_d: "إحدى عشرة لعبة مثل «حروف» و«سؤال» (أسئلة سهلة أو متوسطة أو صعبة) و«الدخيل» و«ترجم»، و«لعبه؟» للعبة عشوائية، و«العاب؟» لقائمتها، مع لوحات الأوائل للأسبوع والشهر ومن البداية. وتقدر تعدّل فوز أي أحد.",
+    f7_t: "الألعاب", f7_d: "اثنتا عشرة لعبة مثل «حروف» و«سؤال» (أسئلة سهلة أو متوسطة أو صعبة) و«الدخيل» و«ترجم» و«عواصم»، و«لعبه؟» للعبة عشوائية، و«العاب؟» لقائمتها، مع لوحات الأوائل للأسبوع والشهر ومن البداية. وتقدر تعدّل فوز أي أحد.",
     f8_t: "تجربة الدردشة", f8_d: "جرّب كل أمر ولعبة ورد حدث كأي مشاهد، بدون تويتش. مع وصفات أوامر جاهزة.",
     f9_t: "السحوبات", f9_d: "اسحب أحد المتفاعلين، أو دع المشاهدين يشاركون بكلمة، أو يخمّنون رقمًا. حظ للمشتركين وإعادة السحب.",
     f10_t: "قائمة الأوامر العامة", f10_d: "رابط واحد لصفحة فيها كل أوامرك، ومثال على ما يقوله كل أمر، ولوحة أوائل الألعاب وأطول سلاسل «أول واحد في الشات»، تحت بانر تويتش حقك.",
@@ -1499,8 +1543,8 @@ ${labs}
 // chat would show (with sample values, never anyone's data), a "Try it" box and a search. The list is the app's (the
 // command editor's variable buttons): when a variable is added to the app, add it here too.
 const VAR_GROUPS = ["viewer", "stream", "followers", "first", "stats", "world", "event", "adv"];
-const VARS = [["$(user)", "viewer", "The name of the viewer who used the command.", "اسم المشاهد اللي استخدم الأمر.", "!hi", "!hi", "Hi $(user)! Welcome to the stream", "هلا $(user)! حيّاك في البث", ""], ["$(touser)", "viewer", "The name written after the command, or the viewer if there isn't one.", "الاسم المكتوب بعد الأمر، أو المشاهد نفسه لو ما فيه.", "!hug @sam_99", "!hug @sam_99", "$(user) hugs $(touser)", "$(user) يحضن $(touser)", ""], ["$(query)", "viewer", "Everything the viewer typed after the command.", "كل اللي كتبه المشاهد بعد الأمر.", "!say hello chat", "!say hello chat", "$(user) says: $(query)", "$(user) يقول: $(query)", ""], ["$(querystring)", "viewer", "The same text, made safe to put inside a link.", "نفس النص، بس آمن تحطه داخل رابط.", "!google twitch bot", "!google twitch bot", "https://google.com/search?q=$(querystring)", "https://google.com/search?q=$(querystring)", ""], ["$(count)", "viewer", "How many times this command has been used.", "كم مرة انستخدم هالأمر.", "!hydrate", "!hydrate", "Drink water! Reminder number $(count)", "اشرب موية! التذكير رقم $(count)", ""], ["$(count name)", "viewer", "Adds 1 to a named counter and shows it.", "يزيد عدّاد له اسم 1 ويعرضه.", "!death", "!death", "FQPN died again: $(count deaths) deaths", "فقبن مات مرة ثانية: $(count deaths) موتة", "new"], ["$(getcount name)", "viewer", "Shows a named counter without adding to it.", "يعرض عدّاد له اسم بدون ما يزيده.", "!deaths", "!deaths", "Deaths so far: $(getcount deaths)", "عدد الموتات لين الحين: $(getcount deaths)", "new"], ["$(accountage)", "viewer", "How old the viewer's Twitch account is.", "عمر حساب المشاهد في تويتش.", "!age", "!age", "$(user)'s account is $(accountage) old", "عمر حساب $(user): $(accountage)", "new"], ["$(random.chatter)", "viewer", "A random viewer who chatted in the last 30 minutes.", "مشاهد عشوائي كتب في الشات آخر 30 دقيقة.", "!pick", "!pick", "The winner is $(random.chatter)!", "الفائز هو $(random.chatter)!", "new"], ["$(channel)", "stream", "Your channel name.", "اسم قناتك.", "!channel", "!channel", "You're watching $(channel)", "أنت تتابع $(channel)", ""], ["$(game)", "stream", "The game or category you're streaming now.", "اللعبة أو التصنيف اللي تبثه الحين.", "!game", "!game", "Now playing: $(game)", "نلعب الحين: $(game)", ""], ["$(title)", "stream", "Your current stream title.", "عنوان بثك الحالي.", "!title", "!title", "Title: $(title)", "العنوان: $(title)", ""], ["$(uptime)", "stream", "How long you've been live.", "كم صار لك وأنت تبث.", "!uptime", "!uptime", "Live for $(uptime)", "صار لنا $(uptime) على البث", ""], ["$(viewers)", "stream", "How many people are watching right now.", "كم واحد يشاهد الحين.", "!viewers", "!viewers", "$(viewers) people are watching", "فيه $(viewers) يشاهدون الحين", ""], ["$(clip)", "stream", "Makes a clip of the last moments and gives its link.", "يسوي كليب لآخر لحظات ويعطي رابطه.", "!clip", "!clip", "Clip saved: $(clip)", "انحفظ الكليب: $(clip)", "new"], ["$(gameinfo)", "stream", "The game open on your PC, with a short description (Game Radar).", "اللعبة المفتوحة على جهازك مع وصف قصير (رادار اللعبة).", "!game", "!لعبة", "$(gameinfo)", "$(gameinfo)", "new"], ["$(gamename)", "stream", "Just the name of the game open on your PC (Game Radar).", "اسم اللعبة المفتوحة على جهازك بس (رادار اللعبة).", "!playing", "!تلعب", "Now playing: $(gamename)", "يلعب الحين: $(gamename)", "new"], ["$(followers)", "followers", "How many followers your channel has.", "كم متابع عند قناتك.", "!followers", "!followers", "We're $(followers) followers strong!", "صرنا $(followers) متابع!", "new"], ["$(follow)", "followers", "A sentence saying if the viewer follows you.", "جملة تقول إذا المشاهد يتابعك أو لا.", "!follow", "!follow", "$(user) $(follow)", "$(user) $(follow)", ""], ["$(followdate)", "followers", "The date the viewer started following you.", "تاريخ بداية متابعة المشاهد لك.", "!followdate", "!followdate", "$(user) followed on $(followdate)", "$(user) تابع بتاريخ $(followdate)", ""], ["$(followage)", "followers", "How long the viewer has followed you.", "كم صار للمشاهد وهو يتابعك.", "!followage", "!followage", "$(user) has followed for $(followage)", "$(user) يتابعك من $(followage)", ""], ["$(firststreak)", "first", "How many streams in a row the viewer was first in chat.", "كم بث ورا بعض كان المشاهد أول واحد في الشات.", "!first", "!first", "$(user) was first $(firststreak) streams in a row", "$(user) كان الأول $(firststreak) بثوث ورا بعض", "new"], ["$(firststreakpeak)", "first", "The viewer's best \"first in chat\" streak ever.", "أفضل سلسلة «أول واحد» للمشاهد.", "!best", "!best", "$(user)'s best first streak: $(firststreakpeak)", "أفضل سلسلة لـ $(user): $(firststreakpeak)", "new"], ["$(watchtime)", "stats", "How long the viewer has watched your streams in total. Counted by FQPN's Chat Bot while you're live. Best: import your WizeBot numbers once in the app (Commands › Share › Twitch panel) so the count continues instead of starting from zero.", "كم تابع المشاهد بثوثك من وقت. يحسبه FQPN's Chat Bot وأنت لايف. الأفضل: انقل أرقامك من WizeBot مرة وحدة في البرنامج (الأوامر › مشاركة › بانل تويتش) عشان يكمل العد بدل ما يبدأ من الصفر.", "!watchtime", "!وقتي", "$(user) has watched for $(watchtime)", "$(user) تابعنا $(watchtime)", "new"], ["$(messages)", "stats", "How many messages the viewer has written in your chat in total. Best: import your WizeBot numbers once in the app (Commands › Share › Twitch panel) so the count continues.", "كم رسالة كتب المشاهد في شاتك من أول. الأفضل: انقل أرقامك من WizeBot مرة وحدة في البرنامج (الأوامر › مشاركة › بانل تويتش) عشان يكمل العد.", "!messages", "!رسايلي", "$(user) has written $(messages) messages", "$(user) كتب $(messages) رسالة", "new"], ["$(weather city)", "world", "The weather in a city right now.", "الطقس في مدينة الحين.", "!weather", "!weather", "$(weather Riyadh)", "$(weather Riyadh)", "new"], ["$(time city)", "world", "The time in a city right now.", "الوقت الحين في مدينة.", "!time", "!time", "$(time Riyadh)", "$(time Riyadh)", "new"], ["$(streak)", "event", "How many streams in a row they watched (Twitch watch streak or Falkorie's !streak).", "كم بث ورا بعض شاهدوه (سلسلة المشاهدة في تويتش أو !streak في Falkorie).", "Watch streak reply", "رد سلسلة المشاهدة", "$(user) watched $(streak) streams in a row!", "$(user) شاهد $(streak) بثوث ورا بعض!", "event"], ["$(tier)", "event", "The subscription type: Tier 1, 2, 3 or Prime.", "نوع الاشتراك: Tier 1 أو 2 أو 3 أو Prime.", "Subscription reply", "رد الاشتراك", "Thanks $(user) for the $(tier) sub!", "شكراً $(user) على اشتراك $(tier)!", "event"], ["$(months)", "event", "How many months they've subscribed in total.", "كم شهر اشتركوا بالمجموع.", "Subscription reply", "رد الاشتراك", "$(user) subscribed for $(months) months!", "$(user) مشترك من $(months) أشهر!", "event"], ["$(message)", "event", "The message they wrote with their sub, Bits or donation.", "الرسالة اللي كتبوها مع الاشتراك أو البيتس أو التبرع.", "Subscription reply", "رد الاشتراك", "$(user) says: $(message)", "$(user) يقول: $(message)", "event"], ["$(gifts)", "event", "How many subs were gifted at once.", "كم اشتراك انهدى مرة وحدة.", "Gift subs reply", "رد إهداء الاشتراكات", "$(user) gifted $(gifts) subs!", "$(user) أهدى $(gifts) اشتراكات!", "event"], ["$(raider)", "event", "The streamer who raided you.", "الستريمر اللي سوّى لك رِيد.", "Raid reply", "رد الغارة", "Welcome $(raider) and $(viewers) raiders!", "حيّاك $(raider) ومعه $(viewers) مشاهد!", "event"], ["$(level)", "event", "The Hype Train level, or the new level Falkorie announced.", "مستوى قطار الحماس، أو المستوى الجديد اللي أعلنه Falkorie.", "Hype train reply", "رد قطار الحماس", "Hype Train level $(level)!", "قطار الحماس مستوى $(level)!", "event"], ["$(bits)", "event", "How many Bits were cheered.", "كم بيتس انرسلت.", "Bits reply", "رد البيتس", "Thanks $(user) for $(bits) Bits!", "شكراً $(user) على $(bits) بيتس!", "event"], ["$(amount)", "event", "The donation amount.", "مبلغ التبرع.", "Donation reply", "رد التبرع", "$(user) donated $(amount) $(currency)!", "$(user) تبرّع بـ $(amount) $(currency)!", "event"], ["$(currency)", "event", "The donation currency, like USD or SAR.", "عملة التبرع، مثل USD أو SAR.", "Donation reply", "رد التبرع", "$(amount) $(currency), thank you!", "$(amount) $(currency)، شكراً!", "event"], ["$(total)", "event", "Everything this person gave so far.", "كل اللي قدّمه هالشخص لين الحين.", "Bits reply", "رد البيتس", "$(user) has cheered $(total) Bits in total!", "$(user) أرسل $(total) بيتس بالمجموع!", "event,new"], ["$(eval …)", "adv", "Does a little math, like a random number.", "يسوي عملية حسابية، مثل رقم عشوائي.", "!roll", "!roll", "$(user) rolled $(eval Math.floor(Math.random() * 101))", "$(user) طلع له $(eval Math.floor(Math.random() * 101))", ""], ["$(urlfetch link)", "adv", "Puts the text of a public web page in the reply.", "يحط نص صفحة ويب عامة في الرد.", "!quote", "!quote", "$(urlfetch https://example.com/quote)", "$(urlfetch https://example.com/quote)", ""]];      // [variable, group, English, Arabic, example command EN, AR, reply EN, AR, tags]
-const VAR_SAMPLE = {"en": {"user": "FQPN", "touser": "sam_99", "query": "hello chat", "querystring": "twitch%20bot", "count": "42", "count *": "8", "getcount *": "8", "accountage": "2 years, 3 months, 5 days", "random.chatter": "night_owl", "channel": "fqpn_", "game": "Valorant", "title": "Ranked grind!", "uptime": "2h 14m", "viewers": "128", "clip": "https://clips.twitch.tv/…", "gameinfo": "Playing VALORANT — tactical 5v5 hero shooter", "gamename": "VALORANT", "followers": "1234", "follow": "followed fqpn_ on March 3, 2024 (1 year, 2 months ago)", "followdate": "March 3, 2024", "followage": "1 year, 2 months, 3 days", "firststreak": "3", "firststreakpeak": "7", "watchtime": "34 hours, 12 minutes", "messages": "1,250", "weather *": "{0}: 31°C, clear sky", "time *": "{0}: 3:42 PM", "streak": "12", "tier": "Tier 1", "months": "7", "message": "Keep going!", "gifts": "5", "raider": "StreamerXYZ", "level": "3", "bits": "100", "amount": "12.50", "currency": "USD", "total": "1466", "eval *": "57", "urlfetch *": "(text from the page)"}, "ar": {"user": "فقبن", "touser": "sam_99", "query": "هلا بالشات", "querystring": "twitch%20bot", "count": "42", "count *": "8", "getcount *": "8", "accountage": "سنتين و3 أشهر و5 أيام", "random.chatter": "night_owl", "channel": "fqpn_", "game": "Valorant", "title": "رانكد!", "uptime": "ساعتين و14 دقيقة", "viewers": "128", "clip": "https://clips.twitch.tv/…", "gameinfo": "يلعب VALORANT — شوتر تكتيكي خمسة ضد خمسة", "gamename": "VALORANT", "followers": "1234", "follow": "يتابع fqpn_ من 3 مارس 2024 (سنة وشهرين)", "followdate": "3 مارس 2024", "followage": "سنة وشهرين و3 أيام", "firststreak": "3", "firststreakpeak": "7", "watchtime": "34 ساعة و12 دقيقة", "messages": "1,250", "weather *": "{0}: 31°م، صافي", "time *": "{0}: 3:42 م", "streak": "12", "tier": "Tier 1", "months": "7", "message": "كمّل!", "gifts": "5", "raider": "StreamerXYZ", "level": "3", "bits": "100", "amount": "12.50", "currency": "SAR", "total": "1466", "eval *": "57", "urlfetch *": "(نص من الصفحة)"}};
+const VARS = [["$(user)", "viewer", "The name of the viewer who used the command.", "اسم المشاهد اللي استخدم الأمر.", "!hi", "!hi", "Hi $(user)! Welcome to the stream", "هلا $(user)! حيّاك في البث", ""], ["$(touser)", "viewer", "The name written after the command, or the viewer if there isn't one.", "الاسم المكتوب بعد الأمر، أو المشاهد نفسه لو ما فيه.", "!hug @sam_99", "!hug @sam_99", "$(user) hugs $(touser)", "$(user) يحضن $(touser)", ""], ["$(query)", "viewer", "Everything the viewer typed after the command.", "كل اللي كتبه المشاهد بعد الأمر.", "!say hello chat", "!say hello chat", "$(user) says: $(query)", "$(user) يقول: $(query)", ""], ["$(querystring)", "viewer", "The same text, made safe to put inside a link.", "نفس النص، بس آمن تحطه داخل رابط.", "!google twitch bot", "!google twitch bot", "https://google.com/search?q=$(querystring)", "https://google.com/search?q=$(querystring)", ""], ["$(count)", "viewer", "How many times this command has been used.", "كم مرة انستخدم هالأمر.", "!hydrate", "!hydrate", "Drink water! Reminder number $(count)", "اشرب موية! التذكير رقم $(count)", ""], ["$(count name)", "viewer", "Adds 1 to a named counter and shows it.", "يزيد عدّاد له اسم 1 ويعرضه.", "!death", "!death", "FQPN died again: $(count deaths) deaths", "فقبن مات مرة ثانية: $(count deaths) موتة", "new"], ["$(getcount name)", "viewer", "Shows a named counter without adding to it.", "يعرض عدّاد له اسم بدون ما يزيده.", "!deaths", "!deaths", "Deaths so far: $(getcount deaths)", "عدد الموتات لين الحين: $(getcount deaths)", "new"], ["$(accountage)", "viewer", "How old the viewer's Twitch account is.", "عمر حساب المشاهد في تويتش.", "!age", "!age", "$(user)'s account is $(accountage) old", "عمر حساب $(user): $(accountage)", "new"], ["$(random.chatter)", "viewer", "A random viewer who chatted in the last 30 minutes.", "مشاهد عشوائي كتب في الشات آخر 30 دقيقة.", "!pick", "!pick", "The winner is $(random.chatter)!", "الفائز هو $(random.chatter)!", "new"], ["$(channel)", "stream", "Your channel name.", "اسم قناتك.", "!channel", "!channel", "You're watching $(channel)", "أنت تتابع $(channel)", ""], ["$(game)", "stream", "The game or category you're streaming now.", "اللعبة أو التصنيف اللي تبثه الحين.", "!game", "!game", "Now playing: $(game)", "نلعب الحين: $(game)", ""], ["$(title)", "stream", "Your current stream title.", "عنوان بثك الحالي.", "!title", "!title", "Title: $(title)", "العنوان: $(title)", ""], ["$(uptime)", "stream", "How long you've been live.", "كم صار لك وأنت تبث.", "!uptime", "!uptime", "Live for $(uptime)", "صار لنا $(uptime) على البث", ""], ["$(viewers)", "stream", "How many people are watching right now.", "كم واحد يشاهد الحين.", "!viewers", "!viewers", "$(viewers) people are watching", "فيه $(viewers) يشاهدون الحين", ""], ["$(clip)", "stream", "Makes a clip of the last moments and gives its link.", "يسوي كليب لآخر لحظات ويعطي رابطه.", "!clip", "!clip", "Clip saved: $(clip)", "انحفظ الكليب: $(clip)", "new"], ["$(gameinfo)", "stream", "The game open on your PC, with a short description (Game Radar).", "اللعبة المفتوحة على جهازك مع وصف قصير (رادار اللعبة).", "!game", "!لعبة", "$(gameinfo)", "$(gameinfo)", "new"], ["$(gamename)", "stream", "Just the name of the game open on your PC (Game Radar).", "اسم اللعبة المفتوحة على جهازك بس (رادار اللعبة).", "!playing", "!تلعب", "Now playing: $(gamename)", "يلعب الحين: $(gamename)", "new"], ["$(lastgame)", "stream", "The game you played the longest last stream. $(lastgame all) lists every game of that stream.", "اللعبة اللي لعبتها أطول وقت في البث اللي قبل. ⁦$(lastgame all)⁩ يعرض كل ألعاب ذاك البث.", "!lastgame", "!آخرلعبة", "Last stream I played $(lastgame)", "البث اللي قبل لعبت $(lastgame)", "new"], ["$(followers)", "followers", "How many followers your channel has.", "كم متابع عند قناتك.", "!followers", "!followers", "We're $(followers) followers strong!", "صرنا $(followers) متابع!", "new"], ["$(follow)", "followers", "A sentence saying if the viewer follows you.", "جملة تقول إذا المشاهد يتابعك أو لا.", "!follow", "!follow", "$(user) $(follow)", "$(user) $(follow)", ""], ["$(followdate)", "followers", "The date the viewer started following you.", "تاريخ بداية متابعة المشاهد لك.", "!followdate", "!followdate", "$(user) followed on $(followdate)", "$(user) تابع بتاريخ $(followdate)", ""], ["$(followage)", "followers", "How long the viewer has followed you.", "كم صار للمشاهد وهو يتابعك.", "!followage", "!followage", "$(user) has followed for $(followage)", "$(user) يتابعك من $(followage)", ""], ["$(firststreak)", "first", "How many streams in a row the viewer was first in chat.", "كم بث ورا بعض كان المشاهد أول واحد في الشات.", "!first", "!first", "$(user) was first $(firststreak) streams in a row", "$(user) كان الأول $(firststreak) بثوث ورا بعض", "new"], ["$(firststreakpeak)", "first", "The viewer's best \"first in chat\" streak ever.", "أفضل سلسلة «أول واحد» للمشاهد.", "!best", "!best", "$(user)'s best first streak: $(firststreakpeak)", "أفضل سلسلة لـ $(user): $(firststreakpeak)", "new"], ["$(watchtime)", "stats", "How long the viewer has watched your streams in total. Counted by FQPN's Chat Bot while you're live. Best: import your WizeBot numbers once in the app (Commands › Share › Twitch panel) so the count continues instead of starting from zero.", "كم تابع المشاهد بثوثك من وقت. يحسبه FQPN's Chat Bot وأنت لايف. الأفضل: انقل أرقامك من WizeBot مرة وحدة في البرنامج (الأوامر › مشاركة › بانل تويتش) عشان يكمل العد بدل ما يبدأ من الصفر.", "!watchtime", "!وقتي", "$(user) has watched for $(watchtime)", "$(user) تابعنا $(watchtime)", "new"], ["$(messages)", "stats", "How many messages the viewer has written in your chat in total. Best: import your WizeBot numbers once in the app (Commands › Share › Twitch panel) so the count continues.", "كم رسالة كتب المشاهد في شاتك من أول. الأفضل: انقل أرقامك من WizeBot مرة وحدة في البرنامج (الأوامر › مشاركة › بانل تويتش) عشان يكمل العد.", "!messages", "!رسايلي", "$(user) has written $(messages) messages", "$(user) كتب $(messages) رسالة", "new"], ["$(weather city)", "world", "The weather in a city right now.", "الطقس في مدينة الحين.", "!weather", "!weather", "$(weather Riyadh)", "$(weather Riyadh)", "new"], ["$(time city)", "world", "The time in a city right now.", "الوقت الحين في مدينة.", "!time", "!time", "$(time Riyadh)", "$(time Riyadh)", "new"], ["$(streak)", "event", "How many streams in a row they watched (Twitch watch streak or Falkorie's !streak).", "كم بث ورا بعض شاهدوه (سلسلة المشاهدة في تويتش أو !streak في Falkorie).", "Watch streak reply", "رد سلسلة المشاهدة", "$(user) watched $(streak) streams in a row!", "$(user) شاهد $(streak) بثوث ورا بعض!", "event"], ["$(tier)", "event", "The subscription type: Tier 1, 2, 3 or Prime.", "نوع الاشتراك: Tier 1 أو 2 أو 3 أو Prime.", "Subscription reply", "رد الاشتراك", "Thanks $(user) for the $(tier) sub!", "شكراً $(user) على اشتراك $(tier)!", "event"], ["$(months)", "event", "How many months they've subscribed in total.", "كم شهر اشتركوا بالمجموع.", "Subscription reply", "رد الاشتراك", "$(user) subscribed for $(months) months!", "$(user) مشترك من $(months) أشهر!", "event"], ["$(message)", "event", "The message they wrote with their sub, Bits or donation.", "الرسالة اللي كتبوها مع الاشتراك أو البيتس أو التبرع.", "Subscription reply", "رد الاشتراك", "$(user) says: $(message)", "$(user) يقول: $(message)", "event"], ["$(gifts)", "event", "How many subs were gifted at once.", "كم اشتراك انهدى مرة وحدة.", "Gift subs reply", "رد إهداء الاشتراكات", "$(user) gifted $(gifts) subs!", "$(user) أهدى $(gifts) اشتراكات!", "event"], ["$(raider)", "event", "The streamer who raided you.", "الستريمر اللي سوّى لك رِيد.", "Raid reply", "رد الغارة", "Welcome $(raider) and $(viewers) raiders!", "حيّاك $(raider) ومعه $(viewers) مشاهد!", "event"], ["$(level)", "event", "The Hype Train level, or the new level Falkorie announced.", "مستوى قطار الحماس، أو المستوى الجديد اللي أعلنه Falkorie.", "Hype train reply", "رد قطار الحماس", "Hype Train level $(level)!", "قطار الحماس مستوى $(level)!", "event"], ["$(bits)", "event", "How many Bits were cheered.", "كم بيتس انرسلت.", "Bits reply", "رد البيتس", "Thanks $(user) for $(bits) Bits!", "شكراً $(user) على $(bits) بيتس!", "event"], ["$(amount)", "event", "The donation amount.", "مبلغ التبرع.", "Donation reply", "رد التبرع", "$(user) donated $(amount) $(currency)!", "$(user) تبرّع بـ $(amount) $(currency)!", "event"], ["$(currency)", "event", "The donation currency, like USD or SAR.", "عملة التبرع، مثل USD أو SAR.", "Donation reply", "رد التبرع", "$(amount) $(currency), thank you!", "$(amount) $(currency)، شكراً!", "event"], ["$(total)", "event", "Everything this person gave so far.", "كل اللي قدّمه هالشخص لين الحين.", "Bits reply", "رد البيتس", "$(user) has cheered $(total) Bits in total!", "$(user) أرسل $(total) بيتس بالمجموع!", "event,new"], ["$(eval …)", "adv", "Does a little math, like a random number.", "يسوي عملية حسابية، مثل رقم عشوائي.", "!roll", "!roll", "$(user) rolled $(eval Math.floor(Math.random() * 101))", "$(user) طلع له $(eval Math.floor(Math.random() * 101))", ""], ["$(urlfetch link)", "adv", "Puts the text of a public web page in the reply.", "يحط نص صفحة ويب عامة في الرد.", "!quote", "!quote", "$(urlfetch https://example.com/quote)", "$(urlfetch https://example.com/quote)", ""]];      // [variable, group, English, Arabic, example command EN, AR, reply EN, AR, tags]
+const VAR_SAMPLE = {"en": {"user": "FQPN", "touser": "sam_99", "query": "hello chat", "querystring": "twitch%20bot", "count": "42", "count *": "8", "getcount *": "8", "accountage": "2 years, 3 months, 5 days", "random.chatter": "night_owl", "channel": "fqpn_", "game": "Valorant", "title": "Ranked grind!", "uptime": "2h 14m", "viewers": "128", "clip": "https://clips.twitch.tv/…", "gameinfo": "Playing VALORANT — tactical 5v5 hero shooter", "gamename": "VALORANT", "lastgame": "Minecraft", "lastgame *": "Minecraft, Valorant", "followers": "1234", "follow": "followed fqpn_ on March 3, 2024 (1 year, 2 months ago)", "followdate": "March 3, 2024", "followage": "1 year, 2 months, 3 days", "firststreak": "3", "firststreakpeak": "7", "watchtime": "34 hours, 12 minutes", "messages": "1,250", "weather *": "{0}: 31°C, clear sky", "time *": "{0}: 3:42 PM", "streak": "12", "tier": "Tier 1", "months": "7", "message": "Keep going!", "gifts": "5", "raider": "StreamerXYZ", "level": "3", "bits": "100", "amount": "12.50", "currency": "USD", "total": "1466", "eval *": "57", "urlfetch *": "(text from the page)"}, "ar": {"user": "فقبن", "touser": "sam_99", "query": "هلا بالشات", "querystring": "twitch%20bot", "count": "42", "count *": "8", "getcount *": "8", "accountage": "سنتين و3 أشهر و5 أيام", "random.chatter": "night_owl", "channel": "fqpn_", "game": "Valorant", "title": "رانكد!", "uptime": "ساعتين و14 دقيقة", "viewers": "128", "clip": "https://clips.twitch.tv/…", "gameinfo": "يلعب VALORANT — شوتر تكتيكي خمسة ضد خمسة", "gamename": "VALORANT", "lastgame": "Minecraft", "lastgame *": "Minecraft, Valorant", "followers": "1234", "follow": "يتابع fqpn_ من 3 مارس 2024 (سنة وشهرين)", "followdate": "3 مارس 2024", "followage": "سنة وشهرين و3 أيام", "firststreak": "3", "firststreakpeak": "7", "watchtime": "34 ساعة و12 دقيقة", "messages": "1,250", "weather *": "{0}: 31°م، صافي", "time *": "{0}: 3:42 م", "streak": "12", "tier": "Tier 1", "months": "7", "message": "كمّل!", "gifts": "5", "raider": "StreamerXYZ", "level": "3", "bits": "100", "amount": "12.50", "currency": "SAR", "total": "1466", "eval *": "57", "urlfetch *": "(نص من الصفحة)"}};
 // $(…) → its sample value, innermost first (like the app); unknown ones stay as typed. Used by the page and its script.
 function fillVars(s, S) {
   function one(body) {
@@ -1584,7 +1628,7 @@ ${view.leaderboard || view.firsts ? `<nav class="tabs" id="tabs"><button type="b
 <p class="hint" data-t="copy">${esc(TEXT.en.copy)}</p>
 <div id="groups"></div>
 <p class="empty" id="none" hidden></p></div>
-${view.leaderboard ? `<div id="pane-lb" hidden><div class="subtabs pertabs"><button type="button" class="per-tab on" data-per="" data-t="lb_p_all">${esc(TEXT.en.lb_p_all)}</button><button type="button" class="per-tab" data-per="week" data-t="lb_p_week">${esc(TEXT.en.lb_p_week)}</button><button type="button" class="per-tab" data-per="month" data-t="lb_p_month">${esc(TEXT.en.lb_p_month)}</button></div><div class="subtabs"><button type="button" class="sub-tab on" data-sub="all" data-t="lb_all">${esc(TEXT.en.lb_all)}</button><button type="button" class="sub-tab" data-sub="l">حروف</button><button type="button" class="sub-tab" data-sub="u">رتب</button><button type="button" class="sub-tab" data-sub="e">ايموجي</button><button type="button" class="sub-tab" data-sub="r">عكس</button><button type="button" class="sub-tab" data-sub="m">احسب</button><button type="button" class="sub-tab" data-sub="s">سلم</button><button type="button" class="sub-tab" data-sub="q">سؤال</button><button type="button" class="sub-tab" data-sub="g">لغز</button><button type="button" class="sub-tab" data-sub="t">ترجم</button><button type="button" class="sub-tab" data-sub="o">ضد</button><button type="button" class="sub-tab" data-sub="d">الدخيل</button></div><div class="lb" id="lbrows"></div></div>` : ""}
+${view.leaderboard ? `<div id="pane-lb" hidden><div class="subtabs pertabs"><button type="button" class="per-tab on" data-per="" data-t="lb_p_all">${esc(TEXT.en.lb_p_all)}</button><button type="button" class="per-tab" data-per="week" data-t="lb_p_week">${esc(TEXT.en.lb_p_week)}</button><button type="button" class="per-tab" data-per="month" data-t="lb_p_month">${esc(TEXT.en.lb_p_month)}</button></div><div class="subtabs"><button type="button" class="sub-tab on" data-sub="all" data-t="lb_all">${esc(TEXT.en.lb_all)}</button><button type="button" class="sub-tab" data-sub="l">حروف</button><button type="button" class="sub-tab" data-sub="u">رتب</button><button type="button" class="sub-tab" data-sub="e">ايموجي</button><button type="button" class="sub-tab" data-sub="r">عكس</button><button type="button" class="sub-tab" data-sub="m">احسب</button><button type="button" class="sub-tab" data-sub="s">سلم</button><button type="button" class="sub-tab" data-sub="q">سؤال</button><button type="button" class="sub-tab" data-sub="g">لغز</button><button type="button" class="sub-tab" data-sub="t">ترجم</button><button type="button" class="sub-tab" data-sub="o">ضد</button><button type="button" class="sub-tab" data-sub="d">الدخيل</button><button type="button" class="sub-tab" data-sub="c">عواصم</button></div><div class="lb" id="lbrows"></div></div>` : ""}
 ${view.firsts ? `<div id="pane-first" hidden><div class="fnow" id="fnow" hidden><span class="fl" aria-hidden="true">🔥</span><div><small data-t="f_now">${esc(TEXT.en.f_now)}</small><b><bdi id="fnown"></bdi></b><p data-t="f_hint">${esc(TEXT.en.f_hint)}</p></div><div class="v"><b id="fnowv"></b></div></div><div class="subtabs"><button type="button" class="f-tab on" data-f="peak" data-t="f_peak">${esc(TEXT.en.f_peak)}</button><button type="button" class="f-tab" data-f="count" data-t="f_count">${esc(TEXT.en.f_count)}</button></div><div class="lb" id="frows"></div></div>` : ""}
 <footer class="foot"><span id="updated"></span><span data-t="made">${esc(TEXT.en.made)}</span></footer>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>`;
@@ -1840,6 +1884,10 @@ body:has(.pbanner)::before{content:"";position:absolute;inset:0;z-index:0;pointe
 .f-tab{border:1px solid var(--line);background:transparent;color:var(--soft);padding:8px 18px;border-radius:999px;font:600 15px 'Outfit','Tajawal',sans-serif;cursor:pointer}.f-tab:hover,.f-tab:focus-visible{border-color:var(--red2);outline:none}.f-tab.on{background:var(--red2);border-color:var(--red2);color:#fff}
 .lb{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .lbrow{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--line);border-inline-start:3px solid transparent}
+/* 1.21.0: what changed since the page was opened glows for a moment (the page updates itself quietly) */
+@keyframes fresh{0%,35%{box-shadow:0 0 0 2px var(--red2,#d6141f),0 0 22px var(--glow1);background-color:color-mix(in srgb,var(--red2,#d6141f) 22%,transparent)}100%{box-shadow:0 0 0 0 transparent,0 0 0 transparent}}
+.chip.fresh,.gcard.fresh,.lbrow.fresh{animation:fresh 2.6s ease-out 1}
+@media (prefers-reduced-motion:reduce){.chip.fresh,.gcard.fresh,.lbrow.fresh{animation:none}}
 .lbrow:last-child{border-bottom:0}
 .fnow{display:flex;align-items:center;gap:16px;padding:18px 20px;margin-bottom:14px;border:1px solid color-mix(in srgb,var(--red2) 55%,var(--line));border-radius:12px;background:linear-gradient(135deg,color-mix(in srgb,var(--red2) 22%,transparent),transparent 70%),var(--panel)}
 .fnow .fl{font-size:34px;filter:drop-shadow(0 0 10px #ff5a3c)}
@@ -1891,8 +1939,9 @@ function drawLb(){
     var row=document.createElement("div");row.className="lbrow";
     var rk=document.createElement("span");rk.className="rk";rk.textContent=String(i+1);
     var nm=document.createElement("div");nm.className="nm";var b=document.createElement("bdi");b.textContent=r.n;nm.appendChild(b);
-    if(sub==="all"){var s=document.createElement("small");s.textContent=[["l","حروف"],["u","رتب"],["e","ايموجي"],["r","عكس"],["m","احسب"],["s","سلم"],["q","سؤال"],["g","لغز"],["t","ترجم"],["o","ضد"],["d","الدخيل"]].filter(function(g){return r[g[0]]}).map(function(g){return g[1]+" "+r[g[0]]}).join(" · ");nm.appendChild(s)}
+    if(sub==="all"){var s=document.createElement("small");s.textContent=[["l","حروف"],["u","رتب"],["e","ايموجي"],["r","عكس"],["m","احسب"],["s","سلم"],["q","سؤال"],["g","لغز"],["t","ترجم"],["o","ضد"],["d","الدخيل"],["c","عواصم"]].filter(function(g){return r[g[0]]}).map(function(g){return g[1]+" "+r[g[0]]}).join(" · ");nm.appendChild(s)}
     var w=document.createElement("span");w.className="wn";w.textContent=r.w===1?t("win1"):t("wins",{n:r.w});
+    if(FR.lb&&FR.lb[r.n]!==r.w)row.classList.add("fresh");
     row.appendChild(rk);row.appendChild(nm);row.appendChild(w);box.appendChild(row)})}
 function showTab(tab){
   if(!$("tabs"))return;if(!$("pane-"+tab))tab="cmds";cur=tab;
@@ -1913,6 +1962,7 @@ function drawFirst(){var box=$("frows");if(!box||!D||!D.firsts)return;box.textCo
     var nm=document.createElement("div");nm.className="nm";var b=document.createElement("bdi");b.textContent=r.n;nm.appendChild(b);
     var o=other[r.n];if(o){var sm=document.createElement("small");sm.textContent=fsub==="peak"?fcount(o,"f_c"):"🔥 "+fcount(o,"f_s");nm.appendChild(sm)}
     var w=document.createElement("span");w.className="wn";w.textContent=fsub==="peak"?"🔥 "+fcount(r.v,"f_s"):fcount(r.v,"f_c");
+    if(FR.f&&FR.f[r.n]!==r.v)row.classList.add("fresh");
     row.appendChild(rk);row.appendChild(nm);row.appendChild(w);box.appendChild(row)})}
 function chip(c,sub,small){   // 1.13.0: a command with a short example (or what it does) under its name
   var b=document.createElement("button"),i=document.createElement("bdi");b.type="button";b.className="chip"+(sub?" has-ex":"");i.textContent=c.name;
@@ -1920,6 +1970,7 @@ function chip(c,sub,small){   // 1.13.0: a command with a short example (or what
   if(small){var s=document.createElement("small");s.textContent=small;top.appendChild(s)}
   b.appendChild(top);
   if(sub){var e=document.createElement("span");e.className="ex";e.dir="auto";e.textContent=sub;b.appendChild(e);b.title=c.name+"  →  "+sub}
+  if(FR.c&&FR.c[c.name]!==(c.ex||"")+"|"+(c.perm||""))b.classList.add("fresh");
   b.addEventListener("click",function(){copy(c.name)});return b}
 function group(title,list,cls,make){var g=document.createElement("section");g.className="group"+(cls?" "+cls:"");var h=document.createElement("h2");h.textContent=title+" ";
   var n=document.createElement("span");n.className="n";n.textContent="("+list.length+")";h.appendChild(n);g.appendChild(h);
@@ -1935,6 +1986,7 @@ function gameCard(g){var d=document.createElement("div");d.className="gcard";var
     b.title=t("copy");b.addEventListener("click",function(){copy(n)});top.appendChild(b)});
   var p=document.createElement("p");p.className="gdesc";p.dir="auto";p.textContent=gmText(g).replace(/\u00ab([^\u00bb]+)\u00bb/g,"\u00ab\u2068$1\u2069\u00bb");   // a «name» inside keeps its own direction
   var w=document.createElement("small");w.className="gwho";w.textContent=t("g_"+g.perm);
+  if(FR.c&&g.names.some(function(n){return !(n in FR.c)}))d.classList.add("fresh");
   d.appendChild(top);d.appendChild(p);d.appendChild(w);return d}
 function hit(c,q,extra){return !q||c.name.toLowerCase().indexOf(q)>=0||(extra||"").toLowerCase().indexOf(q)>=0}
 function draw(){
@@ -1963,8 +2015,8 @@ function apply(){
   document.querySelectorAll("[data-t]").forEach(function(x){var p={};for(var k in x.dataset)p[k]=x.dataset[k];if(p.d)p.d=when(+p.d,true);x.textContent=t(x.getAttribute("data-t"),p)});
   var q=$("q");if(q){q.placeholder=t("search");q.setAttribute("aria-label",t("search"))}
   var vq=$("vq");if(vq){vq.placeholder=t("v_search");vq.setAttribute("aria-label",t("v_search"));vTry()}
-  var b=$("lang");b.textContent=t("lang");b.lang=lang==="ar"?"en":"ar";draw();drawLb();drawFirst()}
-$("lang").addEventListener("click",function(){lang=lang==="ar"?"en":"ar";try{localStorage.setItem("lang",lang)}catch(e){}apply()});
+  var b=$("lang");if(b){b.textContent=t("lang");b.lang=lang==="ar"?"en":"ar"}draw();drawLb();drawFirst()}
+if($("lang"))$("lang").addEventListener("click",function(){lang=lang==="ar"?"en":"ar";try{localStorage.setItem("lang",lang)}catch(e){}apply()});
 (function(){var w=document.getElementById("smwin");if(!w)return;   // 1.18.0: the app sample on the home page
   var bs=w.querySelectorAll(".smnav button"),ps=w.querySelectorAll(".smpane"),cur=0,hover=false,timer=null,
     still=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1975,7 +2027,29 @@ $("lang").addEventListener("click",function(){lang=lang==="ar"?"en":"ar";try{loc
   var cs=w.querySelectorAll(".smctr b");if(!still)setInterval(function(){if(cur!==0||document.hidden)return;var c=cs[Math.floor(Math.random()*cs.length)];c.textContent=+c.textContent+1;c.classList.add("bump");setTimeout(function(){c.classList.remove("bump")},450)},1100);
   start()})();
 
-if($("q"))$("q").addEventListener("input",draw);
+if($("q"))$("q").addEventListener("input",function(){FR={};draw()});
+/* 1.21.0: the page keeps itself fresh. Every few minutes (and when you come back to the tab) it quietly asks for the
+   channel's newest list; only the parts that really changed are drawn again (what you typed, the tab you're on and
+   where you scrolled stay), and what's new glows for a moment. No reload, no flash. */
+var FR={},lastCheck=Date.now(),EVERY=180000;
+function sigLb(){var o={},b=D&&D.leaderboard?(per?(D.leaderboard[per]||{}):D.leaderboard):null;((b&&b[sub])||[]).forEach(function(r){o[r.n]=r.w});return o}
+function sigF(){var o={};((D&&D.firsts&&D.firsts[fsub])||[]).forEach(function(r){o[r.n]=r.v});return o}
+function sigC(){var o={};((D&&D.commands)||[]).forEach(function(c){o[c.name]=(c.ex||"")+"|"+(c.perm||"")});return o}
+async function refresh(){
+  if(!D||!D.login||!D.commands)return;lastCheck=Date.now();
+  try{var r=await fetch("/api/list/"+encodeURIComponent(D.login),{cache:"no-cache"});if(!r.ok)return;var n=await r.json();
+    if(!n||!Array.isArray(n.commands)||n.updated===D.updated)return;
+    if(!!n.leaderboard!==!!D.leaderboard||!!n.firsts!==!!D.firsts){if(!($("q")&&$("q").value)){location.reload()}return}   /* a new tab appeared: the page itself changes */
+    var j=JSON.stringify,cc=j(n.commands)!==j(D.commands),lc=j(n.leaderboard)!==j(D.leaderboard),fc=j(n.firsts)!==j(D.firsts);
+    FR={c:cc?sigC():null,lb:lc?sigLb():null,f:fc?sigF():null};
+    D.commands=n.commands;D.leaderboard=n.leaderboard;D.firsts=n.firsts;D.updated=n.updated;
+    if(cc)draw();else{$("updated").textContent=t("updated",{t:when(D.updated)})}
+    if(lc)drawLb();if(fc)drawFirst();
+    setTimeout(function(){FR={}},3000)}catch(e){}}
+if(D&&D.login&&D.commands){
+  setInterval(function(){if(!document.hidden)refresh()},EVERY);
+  document.addEventListener("visibilitychange",function(){if(!document.hidden&&Date.now()-lastCheck>60000)refresh()})}
+window.__fqpnRefresh=refresh;
 document.querySelectorAll("img.av").forEach(function(im){function swap(){var m=document.createElement("div");m.className="av mark";im.replaceWith(m)}if(im.complete&&!im.naturalWidth)swap();else im.addEventListener("error",swap)});   // no picture: the red mark instead
 if($("tabs")){
   document.querySelectorAll(".tab").forEach(function(x){x.addEventListener("click",function(){showTab(x.getAttribute("data-tab"))})});
@@ -1985,4 +2059,289 @@ if($("tabs")){
   if(D&&(D.tab==="lb"||D.tab==="first"))showTab(D.tab);
 }
 apply();
+})();`;
+
+// ---------- 1.22.0: the web version, step 2: "Sign in with Twitch" on the website ----------
+// The streamer signs in with Twitch's device login (the same Twitch app as the PC app, no secret needed anywhere):
+// a Twitch tab opens with the code already filled in, they press Authorize, and this site gets their login.
+// The login is kept here only until the server picks it up (at most 1 hour), then deleted. The site itself only keeps
+// a sign-in cookie (a random id; only its hash is saved). WEB_SIGNIN in Cloudflare: "on" = everyone sees "Sign in",
+// "test" = only with ?try=1 (for trying it on your own channel), anything else = off.
+// SERVER_KEY in Cloudflare (and on the server only) lets the server pick the logins up.
+const WEB_SCOPES = ["user:read:chat", "user:write:chat", "moderator:manage:announcements", "channel:manage:broadcast",   // the app's own list (the same login)
+  "moderator:read:followers", "channel:read:hype_train", "moderator:manage:chat_messages", "moderator:manage:banned_users",
+  "moderator:read:blocked_terms", "moderator:read:chat_settings", "moderator:read:unban_requests", "moderator:read:warnings",
+  "moderator:read:moderators", "moderator:read:vips", "channel:manage:vips", "channel:manage:moderators", "moderator:read:chatters",
+  "channel:manage:redemptions"];
+const WEB_DAYS = 30;
+const WEB_COOKIE = "fqpn_s";
+
+function webMode(env) { const m = String((env && env.WEB_SIGNIN) || "").trim().toLowerCase(); return m === "on" || m === "test" ? m : ""; }
+
+async function webTables(db) {
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS web_signin (id_hash TEXT PRIMARY KEY, device_code TEXT NOT NULL, every INTEGER NOT NULL, last_poll INTEGER NOT NULL, expires INTEGER NOT NULL)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS web_sessions (id_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, login TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS web_handoff (user_id TEXT PRIMARY KEY, login TEXT NOT NULL, token TEXT NOT NULL, at INTEGER NOT NULL)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS web_users (user_id TEXT PRIMARY KEY, login TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL)"),
+  ]);
+}
+
+function webCookie(req) {
+  const m = /(?:^|;\s*)fqpn_s=([a-f0-9]{64})(?:;|$)/.exec(req.headers.get("Cookie") || "");
+  return m ? m[1] : "";
+}
+
+async function webWho(req, env) {          // the signed-in streamer ({user_id, login}) or null
+  const sid = webCookie(req);
+  if (!sid) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare("SELECT user_id, login FROM web_sessions WHERE id_hash = ? AND expires > ?").bind(await sha256hex(sid), now).first();
+  return row || null;
+}
+
+function sameOrigin(req, url) {            // a POST must come from this site's own page
+  const o = req.headers.get("Origin");
+  return !o || o === url.origin;
+}
+
+async function twitchForm(path, form) {
+  const r = await fetch("https://id.twitch.tv/oauth2/" + path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+  let d = {};
+  try { d = await r.json(); } catch (e) {}
+  return [r.status, d];
+}
+
+function timingSafeEq(a, b) {
+  a = String(a || ""); b = String(b || "");
+  if (!a || a.length !== b.length) return false;
+  let x = 0;
+  for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return x === 0;
+}
+
+async function web(req, env, url) {
+  const path = url.pathname;
+  const now = Math.floor(Date.now() / 1000);
+  if (path === "/api/server/pickup") {      // the server (and only the server) takes the new logins
+    if (!env.SERVER_KEY || String(env.SERVER_KEY).length < 32) return json({ error: "not set up" }, 503);
+    if (!timingSafeEq(req.headers.get("X-Server-Key"), env.SERVER_KEY)) return json({ error: "no" }, 403);
+    if (req.method !== "POST") return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
+    await webTables(env.DB);
+    const rows = (await env.DB.prepare("SELECT user_id, login, token, at FROM web_handoff WHERE at > ? LIMIT 50").bind(now - 3600).all()).results || [];
+    if (rows.length) await env.DB.batch(rows.map((r) => env.DB.prepare("DELETE FROM web_handoff WHERE user_id = ? AND at = ?").bind(r.user_id, r.at)));
+    await env.DB.prepare("DELETE FROM web_handoff WHERE at <= ?").bind(now - 3600).run();
+    return json({ logins: rows.map((r) => ({ user_id: r.user_id, login: r.login, token: JSON.parse(r.token), at: r.at })) });
+  }
+  if (!webMode(env)) return json({ error: "Not found." }, 404);
+  await webTables(env.DB);
+  if (path === "/api/web/me") {
+    const who = await webWho(req, env);
+    return who ? json({ user_id: who.user_id, login: who.login }) : json({ error: "signed out" }, 401);
+  }
+  if (req.method !== "POST") return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
+  if (!sameOrigin(req, url)) return json({ error: "no" }, 403);
+  if (path === "/api/web/signin/start") {
+    if (!env.TWITCH_CLIENT_ID) return json({ error: "not set up" }, 503);
+    const [st, d] = await twitchForm("device", { client_id: env.TWITCH_CLIENT_ID, scopes: WEB_SCOPES.join(" ") });
+    if (st !== 200 || !d.device_code) return json({ error: "twitch" }, 502);
+    const id = randHex(32);
+    const every = Math.max(2, Math.min(30, +d.interval || 5));
+    await env.DB.prepare("DELETE FROM web_signin WHERE expires < ?").bind(now).run();
+    await env.DB.prepare("INSERT INTO web_signin (id_hash, device_code, every, last_poll, expires) VALUES (?, ?, ?, 0, ?)")
+      .bind(await sha256hex(id), d.device_code, every, now + Math.min(1800, +d.expires_in || 1800)).run();
+    return json({ id, uri: String(d.verification_uri || "https://www.twitch.tv/activate"), code: String(d.user_code || ""), every });
+  }
+  if (path === "/api/web/signin/poll") {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const id = /^[a-f0-9]{64}$/.test(String(body.id || "")) ? body.id : "";
+    if (!id) return json({ state: "expired" });
+    const h = await sha256hex(id);
+    const row = await env.DB.prepare("SELECT device_code, every, last_poll, expires FROM web_signin WHERE id_hash = ?").bind(h).first();
+    if (!row || row.expires < now) return json({ state: "expired" });
+    if (now - row.last_poll < row.every) return json({ state: "pending" });           // never faster than Twitch allows
+    await env.DB.prepare("UPDATE web_signin SET last_poll = ? WHERE id_hash = ?").bind(now, h).run();
+    const [st, tok] = await twitchForm("token", { client_id: env.TWITCH_CLIENT_ID, scopes: WEB_SCOPES.join(" "), device_code: row.device_code,
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code" });
+    if (st !== 200 || !tok.access_token) {
+      const m = String(tok.message || "");
+      if (/pending/i.test(m)) return json({ state: "pending" });
+      if (/slow_down/i.test(m)) { await env.DB.prepare("UPDATE web_signin SET every = every + 5 WHERE id_hash = ?").bind(h).run(); return json({ state: "pending" }); }
+      await env.DB.prepare("DELETE FROM web_signin WHERE id_hash = ?").bind(h).run();
+      return json({ state: /denied/i.test(m) ? "denied" : "expired" });
+    }
+    await env.DB.prepare("DELETE FROM web_signin WHERE id_hash = ?").bind(h).run();
+    const v = await fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: "OAuth " + tok.access_token } });
+    const who = v.ok ? await v.json() : null;
+    if (!who || !/^\d+$/.test(String(who.user_id || "")) || who.client_id !== env.TWITCH_CLIENT_ID) return json({ state: "expired" });
+    const uid = String(who.user_id), login = cleanLogin(who.login);
+    const banned = await env.DB.prepare("SELECT 1 FROM bans WHERE user_id = ?").bind(uid).first().catch(() => null);
+    if (banned) return json({ state: "denied" });
+    const token = { access_token: tok.access_token, refresh_token: tok.refresh_token || "", expires_at: now + (+tok.expires_in || 0),
+      scopes: Array.isArray(tok.scope) ? tok.scope : String(tok.scope || "").split(" ").filter(Boolean), login, user_id: uid };
+    const sid = randHex(32);
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR REPLACE INTO web_handoff (user_id, login, token, at) VALUES (?, ?, ?, ?)").bind(uid, login, JSON.stringify(token), now),
+      env.DB.prepare("INSERT INTO web_sessions (id_hash, user_id, login, created, expires) VALUES (?, ?, ?, ?, ?)").bind(await sha256hex(sid), uid, login, now, now + WEB_DAYS * 86400),
+      env.DB.prepare("INSERT INTO web_users (user_id, login, first, last) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET login = excluded.login, last = excluded.last").bind(uid, login, now, now),
+      env.DB.prepare("DELETE FROM web_sessions WHERE expires < ?").bind(now),
+    ]);
+    return json({ state: "done", login }, 200, { "Set-Cookie": `${WEB_COOKIE}=${sid}; Path=/; Max-Age=${WEB_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax` });
+  }
+  if (path === "/api/web/signout") {
+    const sid = webCookie(req);
+    if (sid) await env.DB.prepare("DELETE FROM web_sessions WHERE id_hash = ?").bind(await sha256hex(sid)).run();
+    return json({ ok: true }, 200, { "Set-Cookie": `${WEB_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` });
+  }
+  return json({ error: "Not found." }, 404);
+}
+
+// 1.22.0 step 3: the real dashboard. The page and every one of its requests come from the streamer's OWN bot on the
+// server: this site checks the sign-in, then passes them to the server's gateway (GATEWAY_URL, through Cloudflare's
+// tunnel) with SERVER_KEY and the signed-in streamer's id. Nobody can reach another streamer's bot: the id comes from
+// the sign-in, never from the page. Until the server is ready, /dashboard shows "being set up".
+async function webDash(req, env, url) {
+  const who = await (async () => { await webTables(env.DB); return webWho(req, env); })();
+  const api = url.pathname.startsWith("/dashboard/b/");
+  if (!who) return api ? json({ error: "signed out" }, 401) : new Response(null, { status: 302, headers: { Location: "/", "Cache-Control": "no-store" } });
+  const gw = String(env.GATEWAY_URL || "").replace(/\/+$/, "");
+  const ready = /^https:\/\//.test(gw) && env.SERVER_KEY && String(env.SERVER_KEY).length >= 32;
+  const soon = () => page(webDashBody(), "Dashboard · FQPN's Chat Bot", 200, 0, null, CLIENT + WEB_JS, "connect-src 'self'; ");
+  if (!ready) return api ? json({ error: "starting" }, 503) : soon();
+  const rest = api ? url.pathname.slice("/dashboard/b".length) : "/";
+  if (api && req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req, url)) return json({ error: "no" }, 403);
+  const h = { "X-Server-Key": env.SERVER_KEY };
+  for (const k of ["Content-Type", "X-Channel", "Accept"]) { const v = req.headers.get(k); if (v) h[k] = v; }
+  let body;
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    body = await req.arrayBuffer();
+    if (body.byteLength > 16 * 1024 * 1024) return json({ error: "too big" }, 413);
+  }
+  let r;
+  try {
+    r = await fetch(gw + "/u/" + who.user_id + rest + (api ? url.search : ""), { method: req.method, headers: h, body, redirect: "manual" });
+  } catch (e) {
+    return api ? json({ error: "starting" }, 503) : soon();
+  }
+  if (!api) {
+    if (r.status !== 200) return soon();
+    let html = await r.text();
+    html = html.replace(/<head>/i, '<head><script>window.FQPN_BASE="/dashboard/b";</script>');
+    return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+        "font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; " +
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" } });
+  }
+  const out = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+  for (const k of ["Content-Type", "Content-Disposition"]) { const v = r.headers.get(k); if (v) out[k] = v; }
+  return new Response(r.body, { status: r.status, headers: out });
+}
+
+function webDashBody() {                  // step 3 puts the real dashboard here
+  return `<header class="top"><a class="who home" href="/"><img class="logo" src="${LOGO}" alt="" width="48" height="48"><b class="brand">FQPN's Chat Bot</b></a>${langBtn()}</header>
+<section class="hero"><h1 data-w="wd_t"></h1><p class="lead" id="wdwho"></p><p class="lead" data-w="wd_soon"></p>
+<div class="dlrow"><a class="dl" href="/" data-w="wd_home"></a><button class="wout" id="wout" type="button" data-w="w_out"></button></div></section>`;
+}
+
+const WEB_TEXT = {
+  en: { w_in: "Sign in", w_dash: "Dashboard", w_web: "Use it in your browser", w_beta: "BETA", w_note_b: "No download needed:",
+    w_note: "sign in with Twitch and your bot runs from fqpnbot.com, 24/7.", w_t: "Sign in to FQPN's Chat Bot",
+    w_sub: "Run your bot from the website. No download, nothing to keep open.", w_go: "Continue with Twitch",
+    w_perm: "WHAT THE BOT WILL BE ABLE TO DO", w_p1: "Read and send messages in your chat", w_p2: "See follows, subs and raids to reply to them",
+    w_p3: "Time out or delete messages, only with your Moderation rules", w_p4: "It never sees your password, and never posts anywhere else",
+    w_foot: "You can disconnect any time in Twitch › Settings › Connections.", w_agree: "By signing in you agree to the", w_terms: "Terms",
+    w_and: "and", w_priv: "Privacy policy", w_alt: "Prefer the app?", w_dl: "Download for Windows",
+    w_wait: "Press Authorize on the Twitch tab that just opened.", w_code: "Your code:", w_again: "Open Twitch again",
+    w_waiting: "Waiting for Twitch…", w_err: "Twitch didn't answer. Try again.", w_expired: "That took too long. Try again.",
+    w_denied: "Sign-in was cancelled.", w_out: "Sign out", w_close: "Close", wd_t: "Your web dashboard", wd_who: "Signed in as {n}",
+    wd_soon: "Your bot is being set up on the server. The full dashboard opens here soon.", wd_home: "Home" },
+  ar: { w_in: "تسجيل الدخول", w_dash: "لوحة التحكم", w_web: "استخدمه من المتصفح", w_beta: "تجريبي", w_note_b: "بدون تحميل:",
+    w_note: "سجّل دخولك بتويتش والبوت يشتغل من fqpnbot.com على مدار الساعة.", w_t: "سجّل دخولك في FQPN's Chat Bot",
+    w_sub: "شغّل البوت من الموقع. بدون تحميل، وما تحتاج تخلي شي مفتوح.", w_go: "كمّل مع تويتش",
+    w_perm: "وش يقدر البوت يسوي", w_p1: "يقرأ ويرسل رسايل في شاتك", w_p2: "يشوف الفولو والسب والرايد عشان يرد عليها",
+    w_p3: "يعطي تايم أوت أو يحذف رسايل، بس حسب قواعد الإشراف حقتك", w_p4: "ما يشوف كلمة المرور حقتك أبد، وما ينشر بأي مكان ثاني",
+    w_foot: "تقدر تفصله أي وقت من تويتش › الإعدادات › الاتصالات.", w_agree: "بتسجيل دخولك أنت توافق على", w_terms: "الشروط",
+    w_and: "و", w_priv: "سياسة الخصوصية", w_alt: "تفضّل التطبيق؟", w_dl: "حمّله للويندوز",
+    w_wait: "اضغط Authorize في صفحة تويتش اللي انفتحت.", w_code: "الكود حقك:", w_again: "افتح تويتش مرة ثانية",
+    w_waiting: "ننتظر تويتش…", w_err: "تويتش ما رد. جرّب مرة ثانية.", w_expired: "طوّلت شوي. جرّب مرة ثانية.",
+    w_denied: "تم إلغاء تسجيل الدخول.", w_out: "تسجيل الخروج", w_close: "إغلاق", wd_t: "لوحة التحكم على الويب", wd_who: "مسجّل دخول باسم {n}",
+    wd_soon: "البوت حقك يتجهز على السيرفر. لوحة التحكم الكاملة بتفتح هنا قريب.", wd_home: "الرئيسية" },
+};
+
+const WEB_CSS = `.wsign,.wdash{display:inline-flex;align-items:center;gap:8px;border-radius:8px;padding:8px 14px;font:600 15px 'Outfit','Tajawal',sans-serif;text-decoration:none;color:#fff;border:0;cursor:pointer}
+.wsign{background:#9147ff}.wsign svg,.wweb svg,.wtw svg{width:18px;height:18px;fill:currentColor;stroke:none}
+.wdash{background:var(--red2)}
+.wweb{display:inline-flex;align-items:center;gap:10px;border:1px solid rgba(145,71,255,.6);background:rgba(145,71,255,.12);color:inherit;font:600 18px 'Outfit','Tajawal',sans-serif;padding:13px 22px;border-radius:12px;cursor:pointer}
+.wweb .bp{font:700 11px 'Outfit','Tajawal',sans-serif;color:#d29922;border:1px solid rgba(210,153,34,.6);border-radius:5px;padding:1px 5px}
+.wnote{color:var(--soft);font-size:14px;margin:10px 0 0}.wnote b{color:#c7a6ff;font-weight:600}
+@media(max-width:700px){.wweb{width:100%;justify-content:center;box-sizing:border-box}.wsign span{display:none}}
+.wlov{position:fixed;inset:0;background:rgba(5,5,8,.72);backdrop-filter:blur(6px);display:grid;place-items:center;z-index:50;padding:16px}
+.wlov[hidden]{display:none}
+.wbox{width:100%;max-width:440px;background:#141416;border:1px solid #2a2a30;border-radius:18px;padding:28px 28px 22px;box-shadow:0 30px 80px -20px rgba(0,0,0,.8);position:relative;box-sizing:border-box;color:#e8e8ec;max-height:calc(100vh - 32px);overflow:auto}
+.wbox .wx{position:absolute;top:14px;inset-inline-end:14px;width:32px;height:32px;border-radius:8px;border:1px solid #2a2a30;background:none;color:#9a9aa5;cursor:pointer;font-size:15px}
+.wbox .wlg{width:64px;height:64px;margin:0 auto 14px;display:block}
+.wbox h2{text-align:center;margin:0 0 6px;font:700 24px 'Outfit','Tajawal',sans-serif;color:#fff}
+.wbox .wsub{text-align:center;color:#a9a9b3;font-size:15px;margin:0 0 20px;line-height:1.5}
+.wtw{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;background:#9147ff;color:#fff;border:0;border-radius:12px;padding:14px;font:600 17px 'Outfit','Tajawal',sans-serif;cursor:pointer}
+.wtw:disabled{opacity:.6;cursor:default}
+.wperm{margin:20px 0 0;padding:14px 16px;border-radius:12px;background:#1b1b1f;border:1px solid #26262b}
+.wperm b{display:block;color:#e6e6ea;font-size:13px;margin-bottom:8px;letter-spacing:.02em}
+.wperm ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}.wperm li{display:flex;gap:9px;color:#b7b7c1;font-size:14px;line-height:1.45}
+.wperm li i{flex:none;width:18px;height:18px;border-radius:50%;background:rgba(63,185,80,.15);color:#3fb950;display:grid;place-items:center;font-style:normal;font-size:11px;margin-top:1px}
+.wperm li.no i{background:rgba(220,60,60,.14);color:#ff6b6b}
+.wfoot{text-align:center;color:#7d7d88;font-size:12.5px;margin:16px 0 0;line-height:1.6}.wfoot a{color:#b9b9c4}
+.walt{text-align:center;margin:14px 0 0;font-size:13.5px;color:#9a9aa5}.walt a{color:#ff6b6b;text-decoration:none;font-weight:600}
+.wwait{margin:18px 0 0;padding:14px;border-radius:12px;background:#1b1b1f;border:1px solid #26262b;text-align:center}
+.wwait .wcode{display:block;font:700 26px ui-monospace,Consolas,monospace;letter-spacing:.12em;color:#fff;margin:6px 0 10px;direction:ltr}
+.wwait p{margin:0;color:#b7b7c1;font-size:14px}.wwait a{color:#c7a6ff;font-weight:600;font-size:14px}
+.werr{color:#ff6b6b;text-align:center;font-size:14px;margin:12px 0 0}
+.wout{background:none;border:1px solid #3a3a42;color:inherit;border-radius:10px;padding:12px 18px;font:600 16px 'Outfit','Tajawal',sans-serif;cursor:pointer}`;
+
+const WEB_JS = `(function(){
+var W=${JSON.stringify(WEB_TEXT)};
+function L(){var l="en";try{l=localStorage.getItem("lang")||""}catch(e){}if(l!=="en"&&l!=="ar")l=/^ar\\b/i.test(navigator.language||"")?"ar":"en";return l}
+function w(k,p){var s=(W[L()]||W.en)[k]||W.en[k]||k;if(p)for(var x in p)s=s.split("{"+x+"}").join(p[x]);return s}
+function $(id){return document.getElementById(id)}
+function draw(){document.querySelectorAll("[data-w]").forEach(function(x){x.textContent=w(x.getAttribute("data-w"))});var n=$("wdwho");if(n&&ME)n.textContent=w("wd_who",{n:"\u2068"+ME.login+"\u2069"})}
+var lb=$("lang");if(lb)lb.addEventListener("click",function(){setTimeout(draw,0)});
+var ME=null,mark=$("webon");
+var TW='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.3 3 3 6.4v13.1h4.5V22h2.6l2.4-2.5h3.6l4.9-4.9V3zm15 10.8-2.8 2.8H12l-2.4 2.4v-2.4H5.9V4.6h13.4zM16.5 7.6h-1.6v4.9h1.6zm-4.5 0h-1.6v4.9H12z"/></svg>';
+async function post(u,b){var r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{}),credentials:"same-origin"});var d={};try{d=await r.json()}catch(e){}if(!r.ok)throw new Error(d.error||"net");return d}
+async function me(){try{var r=await fetch("/api/web/me",{credentials:"same-origin"});return r.ok?await r.json():null}catch(e){return null}}
+var out=$("wout");if(out)out.addEventListener("click",async function(){try{await post("/api/web/signout")}catch(e){}location.href="/"});
+if(!mark){me().then(function(m){ME=m;if(!m&&$("wdwho"))location.replace("/");draw()});draw();return}
+var mode=mark.getAttribute("data-mode");
+if(mode==="test"){var tr=/[?&]try=1/.test(location.search);try{if(tr)localStorage.setItem("webtry","1");else tr=localStorage.getItem("webtry")==="1"}catch(e){}if(!tr)return}
+var logo=document.querySelector("header img.logo"),src=logo?logo.getAttribute("src"):"";
+var top=document.querySelector(".topr"),row=document.querySelector(".dlrow"),req=document.querySelector(".req");
+me().then(function(m){ME=m;
+  if(m){top.insertAdjacentHTML("beforeend",'<a class="wdash" href="/dashboard">'+'<span data-w="w_dash"></span></a>');draw();return}
+  top.insertAdjacentHTML("beforeend",'<button class="wsign" type="button" id="wsign">'+TW+'<span data-w="w_in"></span></button>');
+  row.insertAdjacentHTML("beforeend",'<button class="wweb" type="button" id="wweb">'+TW+'<span data-w="w_web"></span> <span class="bp" data-w="w_beta"></span></button>');
+  (req||row).insertAdjacentHTML("afterend",'<p class="wnote"><b data-w="w_note_b"></b> <span data-w="w_note"></span></p>');
+  document.body.insertAdjacentHTML("beforeend",'<div class="wlov" id="wlov" hidden role="dialog" aria-modal="true" aria-labelledby="wt"><div class="wbox"><button class="wx" type="button" id="wx" aria-label="Close">✕</button>'+(src?'<img class="wlg" src="'+src+'" alt="">':"")+
+    '<h2 id="wt" data-w="w_t"></h2><p class="wsub" data-w="w_sub"></p><button class="wtw" type="button" id="wgo">'+TW+'<span data-w="w_go"></span></button>'+
+    '<div class="wwait" id="wwait" hidden><p data-w="w_wait"></p><p><span data-w="w_code"></span></p><b class="wcode" id="wcode"></b><a href="#" id="wagain" target="_blank" rel="noopener" data-w="w_again"></a></div><p class="werr" id="werr" hidden></p>'+
+    '<div class="wperm"><b data-w="w_perm"></b><ul><li><i>✓</i><span data-w="w_p1"></span></li><li><i>✓</i><span data-w="w_p2"></span></li><li><i>✓</i><span data-w="w_p3"></span></li><li class="no"><i>✕</i><span data-w="w_p4"></span></li></ul></div>'+
+    '<p class="wfoot"><span data-w="w_foot"></span><br><span data-w="w_agree"></span> <a href="/terms" data-w="w_terms"></a> <span data-w="w_and"></span> <a href="/privacy" data-w="w_priv"></a>.</p>'+
+    '<p class="walt"><span data-w="w_alt"></span> <a href="/download/windows" data-w="w_dl"></a></p></div></div>');
+  draw();
+  var ov=$("wlov"),busy=false,timer=null;
+  function open(){ov.hidden=false;$("wgo").focus()}
+  function close(){ov.hidden=true;clearTimeout(timer);busy=false;$("wgo").disabled=false;$("wwait").hidden=true}
+  function err(k){var e=$("werr");e.textContent=k?w(k):"";e.hidden=!k}
+  $("wsign").addEventListener("click",open);$("wweb").addEventListener("click",open);$("wx").addEventListener("click",close);
+  ov.addEventListener("click",function(e){if(e.target===ov)close()});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!ov.hidden)close()});
+  $("wgo").addEventListener("click",async function(){if(busy)return;busy=true;err("");var b=this;b.disabled=true;var tab=window.open("about:blank","_blank");
+    try{var s=await post("/api/web/signin/start");
+      if(tab)tab.location.href=s.uri;$("wcode").textContent=s.code;$("wagain").href=s.uri;$("wwait").hidden=false;
+      var poll=async function(){if(ov.hidden)return;var d;try{d=await post("/api/web/signin/poll",{id:s.id})}catch(e){d={state:"pending"}}
+        if(d.state==="done"){location.reload();return}
+        if(d.state==="pending"){timer=setTimeout(poll,(s.every||5)*1000);return}
+        $("wwait").hidden=true;b.disabled=false;busy=false;err(d.state==="denied"?"w_denied":"w_expired")};
+      timer=setTimeout(poll,(s.every||5)*1000)
+    }catch(e){if(tab)tab.close();b.disabled=false;busy=false;err("w_err")}})
+});
 })();`;

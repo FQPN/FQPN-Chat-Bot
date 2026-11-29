@@ -33,6 +33,7 @@ SCAN_SECONDS = 8
 SWITCH_AFTER = 120            # the same game open this long before the Twitch category changes (or the app asks)
 ASK_AFTER = 180               # an unknown program full screen this long before "Is this a game?"
 SWITCH_MODES = ("off", "ask", "auto")
+FRONT_FRESH = 30             # 1.21.0: "auto" switches only if the game was the window in front within these seconds
 SOURCES = ("builtin", "steam", "epic", "battlenet", "ea", "ubisoft", "gog", "riot", "rockstar", "amazon", "xbox", "you")
 
 # (program file names, name, Twitch category, English description, Arabic description). Descriptions: about 5 words.
@@ -730,7 +731,7 @@ class Radar:
                 # the one in front, then the one already shown (alt-tabbing to the app doesn't move it), then yours /
                 # built-in (cod.exe over a Steam folder match), then the newest
                 found.sort(key=lambda x: (x[0], f"{x[2]['exe']}|{int(x[1])}" == cur, rank.get(x[3].get("src"), 1), x[1]), reverse=True)
-                _, start, p, g = found[0]
+                in_front, start, p, g = found[0]
                 key = f"{p['exe']}|{int(start)}"
                 if not self.now or self.now.get("key") != key:
                     since = start if start and start <= now else now
@@ -738,6 +739,8 @@ class Radar:
                     log.info("Game Radar: %s (%s)", g.get("name"), p["exe"])
                 else:
                     self.now.update({k: g.get(k, self.now.get(k)) for k in ("name", "cat", "en", "ar", "src", "demo", "demo_choice", "dsrc")}, seen=now)
+                if in_front:
+                    self.now["front_at"] = now        # 1.21.0: "auto" only switches while the game is the window in front
                 fresh = self.data()                       # (read again inside the lock: an edit made meanwhile is kept)
                 if self._remember(fresh, p["exe"], g):
                     self._save(fresh)
@@ -1050,6 +1053,8 @@ async def tick(bot) -> None:
             _tell("cat:" + g["key"], (f"You're playing {g['name']}", f"Your Twitch category is {cur or '(none)'}. Open the app to switch it."),
                   (f"تلعب {g['name']}", f"تصنيفك في تويتش {cur or '(فاضي)'}. افتح البرنامج وغيّره."))
         return
+    if R.clock() - float(g.get("front_at") or 0) > FRONT_FRESH:
+        return              # 1.21.0 Chat safety: open but not the window in front (left open while chatting): wait for it
     R.settle(g, "auto")
     await switch(bot, g)
 

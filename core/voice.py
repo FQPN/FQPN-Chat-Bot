@@ -853,7 +853,7 @@ class Voice:
             VP.FIXES = fixes                                    # 1.18.0: your spelling fixes and the learned ones
             right = list(dict.fromkeys(str(f["to"]) for f in fixes))[:25]
             return ("تايم اوت، بان، فك البان، في آي بي، شيل الفي آي بي، مشرف، شيل الإشراف، صفّر، ابدأ، غيّر العنوان، غيّر اللعبة، "
-                    "حروف، رتب، ايموجي، عكس، احسب، سلم، سؤال، لغز، ترجم، ضد، الدخيل، دقايق، ساعة، "
+                    "حروف، رتب، ايموجي، عكس، احسب، سلم، سؤال، لغز، ترجم، ضد، الدخيل، عواصم، دقايق، ساعة، "
                     "timeout, ban, unban, VIP, unVIP, mod, unmod, reset, start, trivia, riddle, emoji, "
                     + ", ".join(dict.fromkeys(right + own + people + cmds)))
         except Exception:

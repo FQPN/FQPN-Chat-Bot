@@ -16,7 +16,8 @@ FORMAT = 1                      # the file layout; a newer one is refused ("upda
 PARTS = ["commands", "timers", "events", "greetings", "blocklist", "moderation", "games", "game_wins", "counters",
          "stream", "giveaway", "settings", "prefs", "ui", "follow_dates", "voice_fixes", "chatbox", "public_banner",
          "viewer_stats", "chat_colors", "game_radar",
-         "arena", "counter_overlay", "counter_meta", "event_totals", "panel"]   # 1.20.0: also the Arena, the counters on stream, {total} amounts and the Twitch panel switch     # 1.18.0 (Twitch panel): each viewer's messages and watch time     # 1.18.0: + first follow dates, Voice spelling fixes
+         "arena", "counter_overlay", "counter_meta", "event_totals", "panel",
+         "points", "stream_games"]   # 1.21.0: + last streams' games; 1.21.0: the Channel points page (never the reward ids on Twitch or the VIPs given: those belong to that channel's run)  #   # 1.20.0: also the Arena, the counters on stream, {total} amounts and the Twitch panel switch     # 1.18.0 (Twitch panel): each viewer's messages and watch time     # 1.18.0: + first follow dates, Voice spelling fixes
 MAX_BYTES = 5_000_000
 
 
@@ -120,6 +121,13 @@ def restore(store, backup: dict, validate, apply_side_effects=None) -> dict:
                 store.save(name, data, allow_empty=True)
                 if apply_side_effects:
                     apply_side_effects(name, old, data)
+                done.append(name)
+                continue
+            if name == "stream_games":          # 1.21.0: kept only when this PC has no stream saved yet
+                if not isinstance(raw, dict):
+                    raise ValueError("stream_games")
+                if not (store.get("stream_games") or {}).get("past") and isinstance(raw.get("past"), list):
+                    store.save(name, {"past": [x for x in raw["past"] if isinstance(x, dict)][:5]}, allow_empty=True)
                 done.append(name)
                 continue
             if name == "chat_colors":           # 1.18.0: the !color name colors, checked

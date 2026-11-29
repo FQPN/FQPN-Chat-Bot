@@ -3,6 +3,8 @@ import contextvars
 import logging
 import time
 
+from core import servermode
+servermode.apply()          # 1.22.0: on the server, every file goes to the streamer's own folder (before anything reads them)
 from core import accounts, auth, botauth, dashboard, desktop, donations, editor, notify, publiclist, updater, usage, watchdog
 try:
     from core.greetings import DEVELOPERS as DEVELOPER_IDS      # (the developers' own channels are never turned off)
@@ -118,12 +120,13 @@ async def main(open_browser=False):    # open_browser is ignored: the dashboard 
         pass
     store.apply_launch_defaults() if len(runtimes) == 1 else [rt.store.apply_launch_defaults() for rt in runtimes.values()]
     state["update_wake"] = asyncio.Event()
-    try:   # the Windows start-up entry follows the settings (this also repairs it after an update)
-        desktop.apply_prefs(store.get("prefs"))
-    except Exception:
-        log.exception("Could not update the Windows start-up entry")
-    updater.cleanup()
-    state["update_loop"] = asyncio.create_task(updater.loop(updater.U, store, state["update_wake"]))
+    if not servermode.ON:      # 1.22.0: the server has no Windows start-up entry and is updated as a whole
+        try:   # the Windows start-up entry follows the settings (this also repairs it after an update)
+            desktop.apply_prefs(store.get("prefs"))
+        except Exception:
+            log.exception("Could not update the Windows start-up entry")
+        updater.cleanup()
+        state["update_loop"] = asyncio.create_task(updater.loop(updater.U, store, state["update_wake"]))
     state["copies_task"] = asyncio.create_task(_two_copies_watch(store, state))
 
     # The dashboard starts first so it's available even if Twitch is down.
@@ -132,10 +135,14 @@ async def main(open_browser=False):    # open_browser is ignored: the dashboard 
     except OSError as e:
         print(f"Could not start the dashboard: {e}. The bot will still run.")
     try:      # 1.17.0 (beta): Voice commands. Does nothing until switched on in Settings > Voice
+        if not servermode.allows("voice"):
+            raise ImportError("app only")
         from core.voice import VOICE
         import atexit
         VOICE.start(state, asyncio.get_running_loop())
         atexit.register(VOICE.shutdown)          # the speech engine never outlives the app
+    except ImportError:
+        pass
     except Exception:
         log.exception("Voice commands could not start")
 
@@ -164,6 +171,7 @@ async def main(open_browser=False):    # open_browser is ignored: the dashboard 
                 log.error("A channel stopped with an error", exc_info=t.exception())
 
 
+RECONNECT_WAITS = (10, 30, 60, 120, 300)       # 1.21.0: after the bot stopped by itself, one failure after another
 PENDING = "pending"        # a channel being added: its Twitch login is running, its id isn't known yet
 
 
@@ -225,6 +233,7 @@ async def run_bot(rt: Runtime, bot, token: str) -> bool:
         dashboard.restart_bot(st)
     bot.request_restart = _reconnect
     bot.chat_verified = state["watchdog"].chat_verified
+    state["run_started"] = time.time()
     try:
         await bot.start(token=token, with_adapter=False, load_tokens=False, save_tokens=False)
     except asyncio.CancelledError:
@@ -234,7 +243,17 @@ async def run_bot(rt: Runtime, bot, token: str) -> bool:
         state["crashed"] = True
     finally:
         await bot.close()
-    return bool(auth.load_token() is None or state.get("restart"))
+    again = bool(auth.load_token() is None or state.get("restart"))
+    if again:              # 1.21.0 Chat safety: quick restarts one after another (a setting flipping, a refused login) slow down
+        now = time.time()
+        quick = [t for t in state.get("quick_restarts", []) if now - t < 60]
+        if now - state.get("run_started", now) < 20:
+            quick.append(now)
+        state["quick_restarts"] = quick
+        if len(quick) >= 3:
+            log.warning("The bot restarted %d times in a minute: waiting 15 seconds before connecting again", len(quick))
+            await asyncio.sleep(15)
+    return again
 
 
 async def after_stop(rt: Runtime, last_error_notice: float):
@@ -250,8 +269,22 @@ async def after_stop(rt: Runtime, last_error_notice: float):
         notify.error(prefs, "Lost the connection to Twitch. Open the dashboard and press Reconnect.")
         await state["wake"].wait()
         return last_error_notice
-    log.info("Restarting in 10 seconds...")
-    await asyncio.sleep(10)
+    # 1.21.0 Chat safety: Twitch dislikes logins hammered after errors: each quick failure waits longer
+    # (10 s, 30 s, 1 min, 2 min, then 5 min). A bot that ran fine for 10 minutes starts again from 10 s.
+    ran = time.time() - state.get("run_started", 0)
+    fails = 1 if ran > 600 else state.get("quick_fails", 0) + 1
+    state["quick_fails"] = fails
+    wait = RECONNECT_WAITS[min(fails, len(RECONNECT_WAITS)) - 1]
+    log.info("Restarting in %d seconds...", wait)
+    wake = state.get("wake")
+    try:                          # (the Reconnect button doesn't have to wait)
+        if wake is not None:
+            wake.clear()
+            await asyncio.wait_for(wake.wait(), timeout=wait)
+        else:
+            await asyncio.sleep(wait)
+    except asyncio.TimeoutError:
+        pass
     return last_error_notice
 
 

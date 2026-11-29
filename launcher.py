@@ -492,8 +492,9 @@ def run() -> None:
             from core import titlebar
             threading.Thread(target=titlebar.apply, args=(WINDOW_TITLE, bg, fg, dark), daemon=True).start()
         desktop.set_titlebar = _titlebar
-        def _save_dialog(name):                       # 1.14.0: Backup > "Save a backup": Windows' own "Save as" window
-            r = shell.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=name, file_types=("FQPN backup (*.fqpn)", "All files (*.*)"))
+        def _save_dialog(name, kind="backup"):        # 1.14.0: Backup > "Save a backup": Windows' own "Save as" window (1.21.0: + Export commands)
+            types = ("Commands file (*.json)", "All files (*.*)") if kind == "json" else ("FQPN backup (*.fqpn)", "All files (*.*)")
+            r = shell.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=name, file_types=types)
             if isinstance(r, (list, tuple)):
                 r = r[0] if r else None
             return str(r) if r else None
