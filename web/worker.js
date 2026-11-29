@@ -2285,7 +2285,7 @@ const WEB_CSS = `.wsign,.wdash{display:inline-flex;align-items:center;gap:8px;bo
 .wbox h2{text-align:center;margin:0 0 6px;font:700 24px 'Outfit','Tajawal',sans-serif;color:#fff}
 .wbox .wsub{text-align:center;color:#a9a9b3;font-size:15px;margin:0 0 20px;line-height:1.5}
 .wtw{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;background:#9147ff;color:#fff;border:0;border-radius:12px;padding:14px;font:600 17px 'Outfit','Tajawal',sans-serif;cursor:pointer}
-.wtw:disabled{opacity:.6;cursor:default}
+.wtw{text-decoration:none;box-sizing:border-box}.wtw[aria-disabled=true]{opacity:.6;cursor:default}
 .wperm{margin:20px 0 0;padding:14px 16px;border-radius:12px;background:#1b1b1f;border:1px solid #26262b}
 .wperm b{display:block;color:#e6e6ea;font-size:13px;margin-bottom:8px;letter-spacing:.02em}
 .wperm ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}.wperm li{display:flex;gap:9px;color:#b7b7c1;font-size:14px;line-height:1.45}
@@ -2322,26 +2322,32 @@ me().then(function(m){ME=m;
   row.insertAdjacentHTML("beforeend",'<button class="wweb" type="button" id="wweb">'+TW+'<span data-w="w_web"></span> <span class="bp" data-w="w_beta"></span></button>');
   (req||row).insertAdjacentHTML("afterend",'<p class="wnote"><b data-w="w_note_b"></b> <span data-w="w_note"></span></p>');
   document.body.insertAdjacentHTML("beforeend",'<div class="wlov" id="wlov" hidden role="dialog" aria-modal="true" aria-labelledby="wt"><div class="wbox"><button class="wx" type="button" id="wx" aria-label="Close">✕</button>'+(src?'<img class="wlg" src="'+src+'" alt="">':"")+
-    '<h2 id="wt" data-w="w_t"></h2><p class="wsub" data-w="w_sub"></p><button class="wtw" type="button" id="wgo">'+TW+'<span data-w="w_go"></span></button>'+
+    '<h2 id="wt" data-w="w_t"></h2><p class="wsub" data-w="w_sub"></p><a class="wtw" id="wgo" href="#" target="_blank" rel="noopener" aria-disabled="true">'+TW+'<span data-w="w_go"></span></a>'+
     '<div class="wwait" id="wwait" hidden><p data-w="w_wait"></p><p><span data-w="w_code"></span></p><b class="wcode" id="wcode"></b><a href="#" id="wagain" target="_blank" rel="noopener" data-w="w_again"></a></div><p class="werr" id="werr" hidden></p>'+
     '<div class="wperm"><b data-w="w_perm"></b><ul><li><i>✓</i><span data-w="w_p1"></span></li><li><i>✓</i><span data-w="w_p2"></span></li><li><i>✓</i><span data-w="w_p3"></span></li><li class="no"><i>✕</i><span data-w="w_p4"></span></li></ul></div>'+
     '<p class="wfoot"><span data-w="w_foot"></span><br><span data-w="w_agree"></span> <a href="/terms" data-w="w_terms"></a> <span data-w="w_and"></span> <a href="/privacy" data-w="w_priv"></a>.</p>'+
     '<p class="walt"><span data-w="w_alt"></span> <a href="/download/windows" data-w="w_dl"></a></p></div></div>');
   draw();
-  var ov=$("wlov"),busy=false,timer=null;
-  function open(){ov.hidden=false;$("wgo").focus()}
-  function close(){ov.hidden=true;clearTimeout(timer);busy=false;$("wgo").disabled=false;$("wwait").hidden=true}
+  // 1.22.0: the Twitch address is fetched when the window opens, so "Continue with Twitch" is a real link: phones
+  // (Safari, in-app browsers) only open a new tab straight from a tap, never one filled in a moment later.
+  var ov=$("wlov"),S=null,timer=null,going=false,gen=0,go=$("wgo");
+  function ready(on){go.setAttribute("aria-disabled",on?"false":"true")}
+  async function prep(){var g=++gen;S=null;going=false;ready(false);go.href="#";
+    try{var s=await post("/api/web/signin/start");if(g!==gen||ov.hidden)return;S=s;go.href=s.uri;$("wagain").href=s.uri;$("wcode").textContent=s.code;ready(true)}
+    catch(e){if(g===gen)err("w_err")}}
+  function open(){ov.hidden=false;err("");$("wwait").hidden=true;prep();go.focus()}
+  function close(){ov.hidden=true;clearTimeout(timer);gen++;S=null;going=false;$("wwait").hidden=true}
   function err(k){var e=$("werr");e.textContent=k?w(k):"";e.hidden=!k}
+  async function poll(){clearTimeout(timer);if(ov.hidden||!S)return;var s=S,d;
+    try{d=await post("/api/web/signin/poll",{id:s.id})}catch(e){d={state:"pending"}}
+    if(S!==s)return;
+    if(d.state==="done"){location.href="/dashboard";return}
+    if(d.state==="pending"){timer=setTimeout(poll,(s.every||5)*1000);return}
+    $("wwait").hidden=true;err(d.state==="denied"?"w_denied":"w_expired");prep()}
   $("wsign").addEventListener("click",open);$("wweb").addEventListener("click",open);$("wx").addEventListener("click",close);
   ov.addEventListener("click",function(e){if(e.target===ov)close()});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!ov.hidden)close()});
-  $("wgo").addEventListener("click",async function(){if(busy)return;busy=true;err("");var b=this;b.disabled=true;var tab=window.open("about:blank","_blank");
-    try{var s=await post("/api/web/signin/start");
-      if(tab)tab.location.href=s.uri;$("wcode").textContent=s.code;$("wagain").href=s.uri;$("wwait").hidden=false;
-      var poll=async function(){if(ov.hidden)return;var d;try{d=await post("/api/web/signin/poll",{id:s.id})}catch(e){d={state:"pending"}}
-        if(d.state==="done"){location.reload();return}
-        if(d.state==="pending"){timer=setTimeout(poll,(s.every||5)*1000);return}
-        $("wwait").hidden=true;b.disabled=false;busy=false;err(d.state==="denied"?"w_denied":"w_expired")};
-      timer=setTimeout(poll,(s.every||5)*1000)
-    }catch(e){if(tab)tab.close();b.disabled=false;busy=false;err("w_err")}})
+  go.addEventListener("click",function(e){if(!S){e.preventDefault();if(!gen||go.getAttribute("aria-disabled")==="true")prep();return}
+    err("");$("wwait").hidden=false;if(!going){going=true;timer=setTimeout(poll,(S.every||5)*1000)}});
+  document.addEventListener("visibilitychange",function(){if(!document.hidden&&going&&!ov.hidden)poll()});   // back from the Twitch tab: check at once
 });
 })();`;

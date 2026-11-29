@@ -145,11 +145,15 @@ EOF
 done
 
 say "8/8  Installing cloudflared (the private connection to Cloudflare)"
+rm -f /etc/apt/sources.list.d/cloudflared.list       # (an older setup added Cloudflare's apt list; its signing key changed)
 if ! command -v cloudflared >/dev/null 2>&1; then
-  mkdir -p /usr/share/keyrings && chmod 755 /usr/share/keyrings
-  curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
-  echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" > /etc/apt/sources.list.d/cloudflared.list
-  apt-get update -q && apt-get install -y -q cloudflared
+  case "$(dpkg --print-architecture)" in arm64) CFA=arm64 ;; amd64) CFA=amd64 ;; *) CFA="" ;; esac
+  if [ -n "$CFA" ]; then
+    curl -fsSL -o /tmp/cloudflared.deb "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$CFA.deb"
+    dpkg -i /tmp/cloudflared.deb && rm -f /tmp/cloudflared.deb
+  else
+    echo "Install cloudflared by hand for this kind of server."
+  fi
 fi
 
 systemctl daemon-reload
