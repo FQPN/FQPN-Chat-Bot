@@ -5780,7 +5780,7 @@ async function tick(){
   if(!asleep())tickT=setTimeout(tick,((S.login&&S.login.status=="waiting")||(S.bot_add&&S.bot_add.status=="waiting"))?2000:document.hasFocus()?(BASE?10000:6000):(BASE?30000:15000))}   // 1.22.0: calmer on the website
 window.addEventListener("hashchange",show);
 /* 1.22.0: the phone layout's bottom bar (the pages used most + Menu) and the sliding menu */
-var MBAR=["dashboard","commands","timers","testchat"];
+var MBAR=["dashboard","commands","timers","settings"];
 (function(){var b=$("brandlink");if(b&&BASE){b.href="/";b.removeAttribute("target");b.removeAttribute("rel")}})();
 function mbarDraw(){var b=$("mbar");if(!b)return;var on=document.querySelector("#nav a.on"),cur=on?on.getAttribute("data-v"):(location.hash||"#dashboard").slice(1).split("/")[0],h="";
   MBAR.forEach(function(v){var a=document.querySelector('#nav a[data-v="'+v+'"]');if(!a)return;var ic=a.querySelector("svg"),tx=a.querySelector("span:not(.nb)");
