@@ -141,6 +141,7 @@ async function handle(req, env) {
     if (req.method !== "POST") return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
     return support(req, env);
   }
+  if (path === "/api/move") return move(req, env, url);     // 1.22.0: Move your setup between the app and the website
   if (path === "/api/dev/users") {
     if (req.method !== "GET") return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
     return devUsers(req, env);
@@ -2351,3 +2352,62 @@ me().then(function(m){ME=m;
   document.addEventListener("visibilitychange",function(){if(!document.hidden&&going&&!ov.hidden)poll()});   // back from the Twitch tab: check at once
 });
 })();`;
+
+
+// ---------- 1.22.0: Move your setup (the app <-> the website version) ----------
+// One side sends its whole setup (the same backup as "Save a backup": no logins or tokens in it) for the other side;
+// the other side picks it up when the streamer presses "Get it". Only the channel's own Twitch login can send or get
+// its setup. Kept packed (gzip) for 7 days at most, one per direction; it's deleted once it was used.
+const MOVE_DAYS = 7, MOVE_MAX = 1800000;
+
+async function moveTable(db) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS web_move (user_id TEXT NOT NULL, side TEXT NOT NULL, data TEXT NOT NULL, summary TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, side))").run();
+}
+
+async function gz(text) {
+  const st = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  const buf = new Uint8Array(await new Response(st).arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function ungz(b64) {
+  const bin = atob(b64), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  return await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+}
+
+async function move(req, env, url) {
+  const who = await whoIs(req, env);
+  if (who.error) return json({ error: who.error }, who.status);
+  await moveTable(env.DB);
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare("DELETE FROM web_move WHERE at < ?").bind(now - MOVE_DAYS * 86400).run();
+  const side = (url.searchParams.get("for") || "").toLowerCase();
+  if (req.method === "PUT") {
+    let body;
+    try { body = await req.json(); } catch (e) { return json({ error: "bad" }, 400); }
+    const to = body && (body.to === "web" || body.to === "app") ? body.to : "";
+    if (!to || !body.backup || typeof body.backup !== "object" || body.backup.app !== "FQPN's Chat Bot") return json({ error: "bad" }, 400);
+    const text = JSON.stringify(body.backup);
+    if (text.length > 6000000) return json({ error: "big" }, 413);
+    const packed = await gz(text);
+    if (packed.length > MOVE_MAX) return json({ error: "big" }, 413);
+    const summary = JSON.stringify(body.summary && typeof body.summary === "object" ? body.summary : {}).slice(0, 4000);
+    await env.DB.prepare("INSERT OR REPLACE INTO web_move (user_id, side, data, summary, at) VALUES (?, ?, ?, ?, ?)").bind(who.userId, to, packed, summary, now).run();
+    return json({ ok: true, at: now });
+  }
+  if (side !== "web" && side !== "app") return json({ error: "bad" }, 400);
+  if (req.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM web_move WHERE user_id = ? AND side = ?").bind(who.userId, side).run();
+    return json({ ok: true });
+  }
+  if (req.method !== "GET") return json({ error: "Method not allowed." }, 405, { Allow: "GET, PUT, DELETE" });
+  const row = await env.DB.prepare("SELECT data, summary, at FROM web_move WHERE user_id = ? AND side = ?").bind(who.userId, side).first();
+  if (!row) return json({ none: true }, 200, { "Cache-Control": "no-store" });
+  let summary = {};
+  try { summary = JSON.parse(row.summary); } catch (e) {}
+  if (url.searchParams.get("peek") === "1") return json({ at: row.at, summary }, 200, { "Cache-Control": "no-store" });
+  return json({ at: row.at, summary, backup: JSON.parse(await ungz(row.data)) }, 200, { "Cache-Control": "no-store" });
+}

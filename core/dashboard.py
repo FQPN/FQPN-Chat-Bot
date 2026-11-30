@@ -1488,6 +1488,58 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         log.info("Backup restored (%d parts; skipped: %s); the setup before is %s", len(res["restored"]), res["skipped"], safety)
         return web.json_response(dict(res, safety=safety, summary=backup.summary(b)))
 
+    # ---------- 1.22.0: Move your setup between the app and the website version (Settings > App) ----------
+    # One side sends its whole setup (the backup: no logins in it) to fqpnbot.com for the other side; the other side
+    # uses it with "Use it" (a copy of what was there is saved first, like restoring a backup).
+
+    def _move_sides():
+        return ("web", "app") if servermode.ON else ("app", "web")          # (this side, the other side)
+
+    async def _move_call(method, payload=None, query=""):
+        token = (auth.load_token() or {}).get("access_token") or ""
+        if not token:
+            return 401, {"error": "login"}
+        code, body, _ = await publiclist.http_send(method, token, payload, path="/api/move" + query)
+        return code, body if isinstance(body, dict) else {}
+
+    async def move_status(request):
+        me, other = _move_sides()
+        code, body = await _move_call("GET", None, "?for=" + me + "&peek=1")
+        if code == 0:
+            return web.json_response({"side": me, "error": "net"})
+        if code != 200:
+            return web.json_response({"side": me, "error": "login" if code in (401, 403) else "net"})
+        return web.json_response({"side": me, "waiting": None if body.get("none") else {"at": body.get("at"), "summary": body.get("summary") or {}}})
+
+    async def move_send(request):
+        from . import backup
+        me, other = _move_sides()
+        b = _backup_now()
+        code, body = await _move_call("PUT", {"to": other, "backup": b, "summary": backup.summary(b)})
+        if code == 200:
+            log.info("Move: the setup was sent to the %s", other)
+            return web.json_response({"ok": True, "to": other})
+        err = "big" if code == 413 else "login" if code in (401, 403) else "net"
+        return web.json_response({"error": err}, status=400 if err == "big" else 503)
+
+    async def move_get(request):
+        from . import backup
+        me, other = _move_sides()
+        code, body = await _move_call("GET", None, "?for=" + me)
+        if code != 200:
+            return web.json_response({"error": "login" if code in (401, 403) else "net"}, status=503)
+        if body.get("none") or not isinstance(body.get("backup"), dict):
+            return web.json_response({"error": "none"}, status=404)
+        try:
+            b = backup.read(json.dumps(body["backup"], ensure_ascii=False))
+        except backup.BackupError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        res = _restore_parsed(b)
+        if res.status == 200:
+            await _move_call("DELETE", None, "?for=" + me)            # used: the website forgets it
+            log.info("Move: the setup from the %s is here now", other)
+        return res
+
     # ---------- 1.20.0: Cloud backup (Settings > App) ----------
 
     def _cloud_view(extra=None):
@@ -2493,6 +2545,9 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_post("/api/backup/save", backup_save)      # 1.14.0: Backup & restore (Settings > App)
     app.router.add_post("/api/backup/check", backup_check)
     app.router.add_post("/api/backup/restore", backup_restore)
+    app.router.add_get("/api/move/status", move_status)          # 1.22.0: Move your setup
+    app.router.add_post("/api/move/send", move_send)
+    app.router.add_post("/api/move/get", move_get)
     app.router.add_get("/api/cloud", cloud_view)                       # 1.20.0: Cloud backup
     app.router.add_post("/api/cloud/{action}", cloud_action)
     app.on_startup.append(cloud_start)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.22.0
+- **Move your setup (Settings › App).** One button sends your commands, timers, events, games and settings from the app to the website version (or from the website back to the app); on the other side, "Use it" puts them in place. A copy of what was there is saved first, and your Twitch login is never sent.
+- **The website version (fqpnbot.com, testing):** sign in with Twitch and your bot runs on our server, with the same dashboard as the app (the parts that need your PC, like Voice, Hotkeys, Game Radar and Overlays, stay in the app). On a phone it has its own layout: a bottom bar (Dashboard, Commands, Timers, Settings) and Menu as big tiles.
+- Clicking the FQPN's Chat Bot name in the menu opens fqpnbot.com.
+
 ## 1.21.0
 - **Chat safety (keeps the bot and your Twitch account safe from Twitch's limits).** Every chat message now passes one gate before it goes to Twitch: replies, events, timers, games, giveaways, greetings, channel points and Voice, from your own account and from bot accounts.
   - **Speed:** stays under Twitch's official limits with room to spare: 15 messages per 30 seconds and at least 1.2 s apart where the account isn't the broadcaster or a moderator; 80 per 30 seconds and 0.5 s apart where it is. What you type yourself counts too.
