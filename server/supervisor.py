@@ -300,7 +300,7 @@ async def run(root: Path = ROOT) -> None:
     log.info("Supervisor running in %s (at most %d bots)", root, sup.max_users)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import gateway                                   # 1.22.0 step 3: the website's door to each streamer's own bot
-    gw = await gateway.start(lambda: sup.users, sup.key)
+    gw = await gateway.start(lambda: sup.users, sup.key, root=sup.root)
     try:
         while not done.is_set():
             try:

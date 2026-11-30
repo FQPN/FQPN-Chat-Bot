@@ -1157,7 +1157,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         login = state.get("login", {"status": "idle"})
         return web.json_response({
             "account": account,
-            "server": servermode.ON,             # 1.22.0: running on the server (the pages that need a PC are hidden)
+            "server": servermode.ON,             # 1.22.0: running on the server (the pages that need a PC say "APP")
+            "ovlink": servermode.ovlink(),       # 1.22.0: on the server, the overlay's private link for OBS
             "connected": bool(bot and bot.connected),
             "live": bool(bot and bot.is_live),
             "uptime_seconds": uptime,
@@ -1501,6 +1502,14 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             return 401, {"error": "login"}
         code, body, _ = await publiclist.http_send(method, token, payload, path="/api/move" + query)
         return code, body if isinstance(body, dict) else {}
+
+    async def overlay_newlink(request):
+        """1.22.0: on the server, make a new private overlay link (the old one stops working: OBS needs the new one)."""
+        if not servermode.ON:
+            return web.json_response({"error": "Not available."}, status=404)
+        servermode.ovkey(new=True)
+        log.info("Overlay: a new private link was made")
+        return web.json_response({"ovlink": servermode.ovlink()})
 
     async def move_status(request):
         me, other = _move_sides()
@@ -2545,6 +2554,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_post("/api/backup/save", backup_save)      # 1.14.0: Backup & restore (Settings > App)
     app.router.add_post("/api/backup/check", backup_check)
     app.router.add_post("/api/backup/restore", backup_restore)
+    app.router.add_post("/api/overlay/newlink", overlay_newlink)   # 1.22.0: on the server, a new private overlay link
+    app.router.add_get("/overlay/art/{name}", art_file)                # (the pictures, also from /overlay/... pages)
     app.router.add_get("/api/move/status", move_status)          # 1.22.0: Move your setup
     app.router.add_post("/api/move/send", move_send)
     app.router.add_post("/api/move/get", move_get)

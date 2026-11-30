@@ -281,9 +281,9 @@ body.edit .ctr,body.edit .first,body.edit .abs{touch-action:none}
 .st-bow{--orn:1.15em;--rail:1.75em}
 .st-bow .cm{position:relative;padding-inline-start:var(--rail)}
 .st-bow .cm::before{content:"";position:absolute;inset-inline-start:0;top:.18em;width:var(--orn);height:var(--orn);
- -webkit-text-stroke:0;background:url("/art/bow.png") no-repeat center/contain;
+ -webkit-text-stroke:0;background:url("art/bow.png") no-repeat center/contain;
  filter:drop-shadow(0 0 .22em rgba(255,120,170,.75));animation:ornpop .5s cubic-bezier(.2,1.5,.4,1) both}
-.st-bow .cm[data-orn="1"]::before{background-image:url("/art/flower.png")}
+.st-bow .cm[data-orn="1"]::before{background-image:url("art/flower.png")}
 .st-bow .cm[data-orn="2"]::before{background:radial-gradient(circle at 40% 28%,#ffa8c0,#ff5f87 58%,#e02a55);
  -webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2022%22%3E%3Cpath%20d%3D%22M12%2021.5C3.6%2015.2.5%2010.6.5%206.9A6.4%206.4%200%200%201%2012%203.6%206.4%206.4%200%200%201%2023.5%206.9C23.5%2010.6%2020.4%2015.2%2012%2021.5Z%22%20fill%3D%22%23000%22%2F%3E%3C%2Fsvg%3E") no-repeat center/88% 88%;
  mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2022%22%3E%3Cpath%20d%3D%22M12%2021.5C3.6%2015.2.5%2010.6.5%206.9A6.4%206.4%200%200%201%2012%203.6%206.4%206.4%200%200%201%2023.5%206.9C23.5%2010.6%2020.4%2015.2%2012%2021.5Z%22%20fill%3D%22%23000%22%2F%3E%3C%2Fsvg%3E") no-repeat center/88% 88%}
@@ -378,7 +378,8 @@ var q=new URLSearchParams(location.search),old={},firstKey=null,lang="en",EDIT=!
 if(q.get("column"))document.body.classList.add("col");if(EDIT)document.body.classList.add("edit");if(q.get("cbonly"))document.body.classList.add("cbonly");
 var SIZE=parseFloat(q.get("size")||"1");if(!(SIZE>=0.5&&SIZE<=3))SIZE=1;
 var CBONLY=!!q.get("cbonly");    // 1.18.0: the Chat box's own preview next to its settings (only the chat box, filling the frame)
-var CHATONLY=location.pathname=="/chat";   // 1.18.0: the Chat box's own link: only the chat box, filling the Browser Source (any scene, any size)
+var PFX=location.pathname.replace(/\/(overlay|chat)(\/.*)?$/,"");   // 1.22.0: "" in the app; "/ov/<secret>" (OBS, the website version) or "/dashboard/b" (its previews)
+var CHATONLY=location.pathname==PFX+"/chat";   // 1.18.0: the Chat box's own link: only the chat box, filling the Browser Source (any scene, any size)
 var ADEMO=q.get("arena")=="demo";
 var ALINE=q.get("arena")=="lineup";   // 1.20.0: Overlays > Arena > Characters: a still picture of every look (soldiers or bears), nothing else    // 1.19.0: the Arena's own preview in the app (Overlays > Arena): only the soldiers, made-up viewers
 var PREVIEW_W=450;               // the preview shows it as if the Browser Source were this wide (the size the Overlays page suggests)
@@ -1824,7 +1825,7 @@ var last=performance.now(),idle=true;
   requestAnimationFrame(loop)})(last);
 })();
 function napping(){if(window.parent===window)return false;try{return document.hidden||!!(parent.asleep&&parent.asleep())}catch(e){return false}}   // 1.19.0: the preview inside the app rests while the app is minimised (OBS never does)
-async function tick(){if(ALINE)return;if(napping()){setTimeout(tick,1500);return}try{var r=await fetch("/api/overlay"+(q.get("only")?"?only="+encodeURIComponent(q.get("only")):(CBONLY?"?edit=1&cb=1":CHATONLY?"?chat=1":EDIT?"?edit=1":ADEMO?"?edit=1":"")).replace(/^([^?]*)$/,"$1?x=1")+"&ar="+ARENA_AFTER(),{cache:"no-store"});
+async function tick(){if(ALINE)return;if(napping()){setTimeout(tick,1500);return}try{var r=await fetch(PFX+"/api/overlay"+(q.get("only")?"?only="+encodeURIComponent(q.get("only")):(CBONLY?"?edit=1&cb=1":CHATONLY?"?chat=1":EDIT?"?edit=1":ADEMO?"?edit=1":"")).replace(/^([^?]*)$/,"$1?x=1")+"&ar="+ARENA_AFTER(),{cache:"no-store"});
     if(r.ok){var d=await r.json();lang=d.lang=="ar"?"ar":"en";document.documentElement.dir=lang=="ar"?"rtl":"ltr";
       if(/^#[0-9a-f]{6}$/i.test(d.accent||""))document.body.style.setProperty("--acc",d.accent);
       if(d.v){if(VER&&VER!==d.v){location.reload();return}VER=d.v}

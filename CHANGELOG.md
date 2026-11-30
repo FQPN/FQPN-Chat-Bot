@@ -2,7 +2,7 @@
 
 ## 1.22.0
 - **Move your setup (Settings › App).** One button sends your commands, timers, events, games and settings from the app to the website version (or from the website back to the app); on the other side, "Use it" puts them in place. A copy of what was there is saved first, and your Twitch login is never sent.
-- **The website version (fqpnbot.com, testing):** sign in with Twitch and your bot runs on our server, with the same dashboard as the app (the parts that need your PC, like Voice, Hotkeys, Game Radar and Overlays, stay in the app). On a phone it has its own layout: a bottom bar (Dashboard, Commands, Timers, Settings) and Menu as big tiles.
+- **The website version (fqpnbot.com, testing):** sign in with Twitch and your bot runs on our server, with the same dashboard as the app (Overlays, the Arena and Channel points work there too: OBS opens your overlay through your own private link, with a New link button if it ever leaks; Voice, Hotkeys and Game Radar need your PC, so they show an APP tag and a Download the app card). On a phone it has its own layout: a bottom bar (Dashboard, Commands, Timers, Settings) and Menu as big tiles.
 - Clicking the FQPN's Chat Bot name in the menu opens fqpnbot.com.
 
 ## 1.21.0

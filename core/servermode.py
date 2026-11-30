@@ -22,10 +22,41 @@ log = logging.getLogger("twitchbot.server")
 ON = os.environ.get("FQPN_SERVER") == "1"
 HOME = Path(os.environ["FQPN_HOME"]).resolve() if ON and os.environ.get("FQPN_HOME") else None
 
-# What only the app on a PC can do. The dashboard hides these pages and their /api/ answer "app_only".
-APP_ONLY = ("voice", "hotkeys", "radar", "overlays", "points")
-_PATHS = ("/api/voice", "/api/sound/", "/api/radar", "/api/points", "/api/overlay", "/api/chatbox/", "/api/arena/",
-          "/overlay", "/chat", "/art/", "/api/titlebar", "/api/show", "/api/update/", "/api/cloud")
+# What only the app on a PC can do (it needs the microphone, the keyboard or the game window). The dashboard shows these
+# pages with an "APP" tag and a "Download the app" card; their /api/ answer "app_only". (1.22.0: Overlays, the Arena
+# and Channel points work on the server too: OBS opens them through the streamer's own private link, see ovlink.)
+APP_ONLY = ("voice", "hotkeys", "radar")
+_PATHS = ("/api/voice", "/api/sound/", "/api/radar", "/api/titlebar", "/api/show", "/api/update/", "/api/cloud")
+PUBLIC_GW = (os.environ.get("FQPN_PUBLIC_GW") or "https://gw.fqpnbot.com").rstrip("/")
+
+
+def _keyfile():
+    return HOME / "data" / "ovkey.txt" if HOME else None
+
+
+def ovkey(new: bool = False) -> str:
+    """The secret part of the streamer's overlay link (OBS). Made once; "New link" makes another (the old one stops)."""
+    import secrets
+    f = _keyfile()
+    if f is None:
+        return ""
+    if not new:
+        try:
+            k = f.read_text(encoding="utf-8").strip()
+            if len(k) >= 20:
+                return k
+        except OSError:
+            pass
+    k = secrets.token_urlsafe(18)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(k, encoding="utf-8")
+    os.replace(tmp, f)
+    return k
+
+
+def ovlink() -> str:
+    """https://gw.fqpnbot.com/ov/<secret>: + /overlay (the Arena, counters...) or /chat (the Chat box)."""
+    return f"{PUBLIC_GW}/ov/{ovkey()}" if ON and HOME else ""
 
 
 def port():
