@@ -4,6 +4,12 @@
 - **Move your setup (Settings › App).** One button sends your commands, timers, events, games and settings from the app to the website version (or from the website back to the app); on the other side, "Use it" puts them in place. A copy of what was there is saved first, and your Twitch login is never sent.
 - **The website version (fqpnbot.com, testing):** sign in with Twitch and your bot runs on our server, with the same dashboard as the app (Overlays, the Arena and Channel points work there too: OBS opens your overlay through your own private link, with a New link button if it ever leaks; Voice, Hotkeys and Game Radar need your PC, so they show an APP tag and a Download the app card). On a phone it has its own layout: a bottom bar (Dashboard, Commands, Timers, Settings) and Menu as big tiles.
 - Clicking the FQPN's Chat Bot name in the menu opens fqpnbot.com.
+- **3 new Arena characters (Overlays › Arena › Characters), same commands and settings:**
+  - **Cats:** chubby cats with 16 real coats and 8 faces. They slap with a wobbly fish, put on a tuna can that squashes their ears down (`!protect`), wear a collar with a bell in the viewer's chat color, and always land on their feet when they drop in.
+  - **Rubber ducks:** 15 looks and 8 faces. They waddle with a squeaky hammer held out in front, smash it down from over the head, put on a swim ring, wear a bow tie in the viewer's chat color, flap all the way down when they drop in and lose feathers when hit.
+  - **Skeletons:** plain bone with 8 eye-glow colors, a bandana in the viewer's chat color and a bone-cracking mallet (CRACK!). `!protect` puts on a bucket and a plank shield. They climb out of a grave instead of dropping in (the ground cracks, a hand bursts out, their eyes light up: RISE!), fall apart into a pile of bones when knocked out, and never bleed (no Blood switch).
+- **Arena name tags sit right above each character** (they used to line up at the biggest one's height, far above everyone else).
+- **No weapon while dancing:** it vanishes when a character starts `!dance` and pops back when the dance ends (soldiers, bags and the new characters).
 
 ## 1.21.0
 - **Chat safety (keeps the bot and your Twitch account safe from Twitch's limits).** Every chat message now passes one gate before it goes to Twitch: replies, events, timers, games, giveaways, greetings, channel points and Voice, from your own account and from bot accounts.
