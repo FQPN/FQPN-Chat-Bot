@@ -161,11 +161,15 @@ def first_look(store) -> dict:
     ov = store.get("counter_overlay") or {}
     style = ov.get("first_style")
     return {"style": style if style in FIRST_STYLES else FIRST_STYLES[0],
-            "who": _one_line(ov.get("first_who")), "label": _one_line(ov.get("first_label"))}
+            "who": _one_line(ov.get("first_who")), "label": _one_line(ov.get("first_label")),
+            "moment": ov.get("first_moment", True) is not False,   # 1.22.0: the big entrance (First Moment), on unless switched off
+            "mt": int(ov.get("first_mt") or 0)}                    # 1.22.0: when "Play it" was last pressed (the overlay plays it once)
 
 
-def set_first_look(store, style=None, who=None, label=None) -> None:
+def set_first_look(store, style=None, who=None, label=None, moment=None) -> None:
     ov = dict(store.get("counter_overlay") or {})
+    if moment is not None:
+        ov["first_moment"] = bool(moment)
     if style is not None:
         if style not in FIRST_STYLES:
             raise CounterError("That isn't one of the looks.")
@@ -238,7 +242,10 @@ def act(store, action: str, body: dict, validate_commands=None, clash=None) -> N
         set_first(store, body.get("show"))
         return
     if action == "first_look":             # 1.19.0: its look, and your own two texts
-        set_first_look(store, body.get("style"), body.get("who"), body.get("label"))
+        set_first_look(store, body.get("style"), body.get("who"), body.get("label"), body.get("moment"))
+        return
+    if action == "first_moment_test":      # 1.22.0: Overlays > Other > First in chat > "Play it": the overlay (OBS and the preview) plays it now
+        store.save("counter_overlay", dict(store.get("counter_overlay") or {}, first_mt=int(time.time())))
         return
     if action == "pos" and body.get("key") == "chat":     # 1.18.0: the Chat box: its place and its width and height
         from . import chatbox

@@ -18,6 +18,9 @@
 - The Arena's test characters (the preview and the "Drop 5 test" button) are now named Test_2, تجربة_3 and so on, so nobody mistakes them for real viewers.
 - The Characters list scrolls by itself (scrolling over it no longer moves the whole page).
 - **No weapon while dancing:** it vanishes when a character starts `!dance` and pops back when the dance ends (soldiers, bags and the new characters).
+- **First Moment (Overlays › Other › First in chat › Big entrance):** whoever is first in chat gets a big entrance in your First in chat style, then it shrinks into the normal pill in its place. Each of the 10 styles has its own: Pill (lightning and a flame aura), Bow (petals and hearts), Neon (the tube draws itself and flickers on), Podium (spotlight, rises from the floor), Ticket (prints out, gets stamped), Terminal (scans the chat, the name decrypts, old-TV off and on), Royal (curtains and a crown), Tape (a roll unrolls it, rips, marker scribbles, peels into the corner), Arcade (pixels, PLAYER 1) and Line (a glowing line, the name rises). It plays when someone is first, when the overlay loads, and every time you switch to the scene that has it in OBS. One switch turns it off; "Play it" plays it now on the preview and in OBS (with a test name if nobody is first yet).
+- **Tape style, new look:** masking tape with torn ends, paper grain and a real shadow; the name is written in red marker.
+- **Fixed: every First in chat style shows the name in its own color** (gold on Podium and Arcade, green on Terminal, and so on). One shared rule was painting every name in the accent color with a glow, which looked blurry on the light styles.
 
 ## 1.21.0
 - **Chat safety (keeps the bot and your Twitch account safe from Twitch's limits).** Every chat message now passes one gate before it goes to Twitch: replies, events, timers, games, giveaways, greetings, channel points and Voice, from your own account and from bot accounts.
