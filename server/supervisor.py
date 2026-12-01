@@ -124,13 +124,29 @@ class Bot:
         return self.proc is not None and self.proc.returncode is None
 
 
+def app_version() -> str:
+    """The newest release (v1.2.3 tag) this copy of the app contains, as "1.2.3"; "" if it can't tell.
+    The bots report it to their dashboard, so the website shows What's new once after each release, like the app."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(APP), "-c", "safe.directory=*", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
+                             capture_output=True, text=True, timeout=15).stdout.strip()
+    except Exception:
+        return ""
+    m = re.fullmatch(r"v?(\d+\.\d+\.\d+)", out)
+    return m.group(1) if m else ""
+
+
+VERSION = app_version()
+
+
 async def spawn(uid: str, home: Path, port: int):
     """Starts main.py for one streamer (server mode). Its output goes to <home>/server.log."""
     home.mkdir(parents=True, exist_ok=True)
     out = home / "server.log"
     if out.exists() and out.stat().st_size > LOG_MAX:
         os.replace(out, home / "server.log.1")
-    env = dict(os.environ, FQPN_SERVER="1", FQPN_HOME=str(home), FQPN_PORT=str(port), PYTHONUNBUFFERED="1")
+    env = dict(os.environ, FQPN_SERVER="1", FQPN_HOME=str(home), FQPN_PORT=str(port), PYTHONUNBUFFERED="1", FQPN_VERSION=VERSION)
     with open(out, "ab") as f:
         return await asyncio.create_subprocess_exec(sys.executable, str(APP / "main.py"), cwd=str(APP), env=env,
                                                     stdin=asyncio.subprocess.DEVNULL, stdout=f, stderr=f,

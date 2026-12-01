@@ -85,6 +85,11 @@ def apply() -> None:
         return
     if HOME is None:
         raise SystemExit("Server mode needs FQPN_HOME (the streamer's folder).")
+    import re
+    v = os.environ.get("FQPN_VERSION") or ""
+    if re.fullmatch(r"\d+\.\d+\.\d+", v):          # 1.22.0: the release the server runs (from server/supervisor.py), so the
+        from . import version                          # dashboard knows its version and shows What's new after each release
+        version.VERSION = v
     from . import store, dashboard, notify
     (HOME / "data").mkdir(parents=True, exist_ok=True)
     (HOME / "authentication").mkdir(parents=True, exist_ok=True)

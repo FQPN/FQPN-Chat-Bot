@@ -48,8 +48,10 @@ fi
 git config --global --add safe.directory "$APP" || true
 git -C "$APP" fetch -q --tags --force
 TAG="$(git -C "$APP" tag --list 'v*' --sort=-v:refname | head -n1)"
-if [ -n "$TAG" ]; then git -C "$APP" checkout -q --force "$TAG"; else git -C "$APP" checkout -q --force origin/main; fi
-echo "Version: ${TAG:-main}"
+if [ -n "$TAG" ] && git -C "$APP" rev-parse -q --verify HEAD >/dev/null && git -C "$APP" merge-base --is-ancestor "$TAG" HEAD; then
+  echo "Kept the copy you have (it already has $TAG or newer)."         # never go back to an older release
+elif [ -n "$TAG" ]; then git -C "$APP" checkout -q --force "$TAG"; else git -C "$APP" checkout -q --force origin/main; fi
+echo "Version: $(git -C "$APP" describe --tags --always 2>/dev/null || echo main)"
 for f in main.py core/auth.py core/servermode.py server/supervisor.py server/gateway.py; do
   [ -f "$APP/$f" ] || { echo "Missing $f in the GitHub copy. Release a version that has it, then run this again."; exit 1; }
 done
@@ -117,6 +119,7 @@ git -C "$APP" fetch -q --tags --force
 NEW="\$(git -C "$APP" tag --list 'v*' --sort=-v:refname | head -n1)"
 CUR="\$(git -C "$APP" describe --tags --exact-match 2>/dev/null || true)"
 [ -n "\$NEW" ] && [ "\$NEW" != "\$CUR" ] || exit 0
+git -C "$APP" merge-base --is-ancestor "\$NEW" HEAD && exit 0      # this copy already has that release (or newer): never go back
 /usr/local/bin/fqpn-backup
 git -C "$APP" checkout -q --force "\$NEW"
 "$VENV/bin/pip" install -q "twitchio>=3.3.0" "aiohttp>=3.9" "truststore>=0.9" "psutil>=5.9" Pillow "arabic-reshaper>=3.0"
