@@ -5,6 +5,9 @@
 - **The website version (fqpnbot.com, testing):** sign in with Twitch and your bot runs on our server, with the same dashboard as the app (Overlays, the Arena and Channel points work there too: OBS opens your overlay through your own private link, with a New link button if it ever leaks; Voice, Hotkeys and Game Radar need your PC, so they show an APP tag and a Download the app card). On a phone it has its own layout: a bottom bar (Dashboard, Commands, Timers, Settings) and Menu as big tiles.
 - Clicking the FQPN's Chat Bot name in the menu opens fqpnbot.com.
 - **Dashboard › Your commands page:** when the public list is off, a "Show my list" button opens its window, where one switch turns it on (when it's on: Open and Copy, as before).
+- **Arabic text:** a command's reply now reads in its own direction, and every $(variable) stays in one piece (in Arabic, "$(user)" used to show as "(user)$"); the same in translated sentences, and what you type in a text box follows its own language.
+- **Website version: Sign out** in the account menu (your bot keeps running on the server).
+- **Developers' Users page** shows each channel's current Twitch name (a renamed channel updates at once).
 - **What's new shows only the newest version;** older ones fold under an "Older updates" button (no more scrolling through every version), and the tour after it covers the newest two at most. On a phone, pop-ups now cover the bottom bar and What's new shows English and Arabic one under the other.
 - **The website version shows What's new** once after each release, like the app (the server tells each bot which release it runs). The server's daily update never goes back to an older release.
 - **3 new Arena characters (Overlays › Arena › Characters), same commands and settings:**

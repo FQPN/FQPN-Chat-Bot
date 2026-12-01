@@ -1020,12 +1020,39 @@ async function devUsers(req, env) {
                                      "(l.login IS NOT NULL) AS has_list FROM seen s LEFT JOIN bans b ON b.user_id = s.user_id " +
                                      "LEFT JOIN lists l ON l.login = s.login ORDER BY s.last_seen DESC").all()).results || [];
   const live = await liveNow(d.who, rows.map((r) => String(r.user_id)));     // 1.14.0: who is live right now (null: Twitch didn't answer)
+  // 1.22.0: today's names from Twitch (by ID), so a renamed channel shows its new name at once; the saved name is updated too
+  const names = await namesNow(d.who, rows.map((r) => String(r.user_id)));
+  const fix = [];
+  for (const r of rows) {
+    const n = names && names.get(String(r.user_id));
+    if (n && (n.login !== r.login || n.display !== r.display)) { r.login = n.login; r.display = n.display; fix.push(r) }
+  }
+  if (fix.length) await env.DB.batch(fix.map((r) => env.DB.prepare("UPDATE seen SET login = ?, display = ? WHERE user_id = ?").bind(r.login, r.display, String(r.user_id))));
   const gp = await env.DB.prepare("SELECT greet FROM dev_prefs WHERE user_id = ?").bind(d.who.userId).first();
   return json({ now: Math.floor(Date.now() / 1000), live_checked: live !== null, greet: !gp || !!gp.greet, users: rows.map((r) => {
     const l = live && live.get(String(r.user_id));
     return { ...r, banned: !!r.banned, developer: DEVELOPERS.has(String(r.user_id)), has_list: !!r.has_list,
              live: live === null ? null : !!l, viewers: l ? l.viewers : 0, game: l ? l.game : "", live_since: l ? l.since : 0 };
   }) });
+}
+
+// 1.22.0: Twitch's "Get Users" by ID with the developer's own login: up to 100 a call. Map user_id -> { login, display }; null on failure.
+async function namesNow(who, ids) {
+  const out = new Map();
+  try {
+    for (let i = 0; i < ids.length; i += 100) {
+      const q = ids.slice(i, i + 100).filter((x) => /^\d{1,20}$/.test(x)).map((x) => "id=" + x).join("&");
+      if (!q) continue;
+      const r = await fetch("https://api.twitch.tv/helix/users?" + q, { headers: { Authorization: "Bearer " + who.token, "Client-Id": who.clientId } });
+      if (!r.ok) return null;
+      const j = await r.json();
+      for (const u of j.data || []) {
+        const login = String(u.login || "").toLowerCase();
+        if (/^[a-z0-9_]{1,25}$/.test(login)) out.set(String(u.id), { login, display: String(u.display_name || login).slice(0, 40) });
+      }
+    }
+  } catch { return null }
+  return out;
 }
 
 // 1.14.0: Twitch's "Get Streams" with the developer's own login (any Twitch login may ask it): up to 100 channels a call.
