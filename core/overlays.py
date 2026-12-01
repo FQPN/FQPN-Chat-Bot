@@ -695,7 +695,7 @@ function vivid(h){var n=parseInt(h.slice(1),16),r=(n>>16)/255,g=(n>>8&255)/255,b
 var PT=['wood','digi','tiger'];
 var BUILD=[[1,1]];      /* 1.19.0: everyone the same shape — kills make them bigger, nothing makes them fatter or lankier */
 var SKINS=['balaclava','gas','skull','bandana','nvg','visor'];
-var NAMES=['سلطان','نواف_77','Shuaiil','ريم','xDarkWolf','خالد','Mido','جود','Zezo','أبو_فهد','Noor','فيصل','Kira','تركي','Lulu','ساره','Hamood','مشعل','Ghost_x','لينا'];
+var NAMES=[];for(var ni=1;ni<=20;ni++)NAMES.push(ni%2?'تجربة_'+ni:'Test_'+ni);   /* 1.22.0: the preview's characters are clearly tests */
 var ents=[],parts=[],floats=[],T=0,auto=true,n0=0;
 function rnd(a,b){return a+Math.random()*(b-a)}
 function pick(a){return a[Math.floor(Math.random()*a.length)]}

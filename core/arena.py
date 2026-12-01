@@ -52,7 +52,8 @@ RAGE_SECS = 12                  # Rage: no wait between attacks for this long
 CMD_MAX = 25
 NEED = {"everyone": 0, "sub": 1, "vip": 2, "mod": 3}      # the bot's levels: 1 subscriber, 2 VIP, 3 moderator, 4 streamer
 KEEP = 300                      # events remembered (the overlay only wants the ones newer than the last it played)
-TEST_NAMES = ("سلطان", "Shuaiil", "نواف_77", "xDarkWolf", "ريم", "Mido", "خالد", "Noor", "جود", "Zezo")
+# 1.22.0: clearly test names (real-looking names could be someone the streamer knows)
+TEST_NAMES = tuple(("Test_%d" if i % 2 else "تجربة_%d") % (i + 1) for i in range(10))
 TEST_COLORS = ("#ff6b85", "#ffb02e", "#ffe14d", "#7be37b", "#2fd6c3", "#4db8ff", "#8f9cff", "#c08cff", "#ff7ce0", "#ff8a4d")
 
 

@@ -9,6 +9,8 @@
   - **Rubber ducks:** 15 looks and 8 faces. They waddle with a squeaky hammer held out in front, smash it down from over the head, put on a swim ring, wear a bow tie in the viewer's chat color, flap all the way down when they drop in and lose feathers when hit.
   - **Skeletons:** plain bone with 8 eye-glow colors, a bandana in the viewer's chat color and a bone-cracking mallet (CRACK!). `!protect` puts on a bucket and a plank shield. They climb out of a grave instead of dropping in (the ground cracks, a hand bursts out, their eyes light up: RISE!), fall apart into a pile of bones when knocked out, and never bleed (no Blood switch).
 - **Arena name tags sit right above each character** (they used to line up at the biggest one's height, far above everyone else).
+- The Arena's test characters (the preview and the "Drop 5 test" button) are now named Test_2, تجربة_3 and so on, so nobody mistakes them for real viewers.
+- The Characters list scrolls by itself (scrolling over it no longer moves the whole page).
 - **No weapon while dancing:** it vanishes when a character starts `!dance` and pops back when the dance ends (soldiers, bags and the new characters).
 
 ## 1.21.0
