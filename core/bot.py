@@ -2282,7 +2282,16 @@ class TwitchBot(commands.Bot):
                 await self._send(head + " | ".join(f"{i}. {n} ({w})" for i, (n, w) in enumerate(best, 1)) if best else "ما في فائزين بعد.", payload, why="game")
             return True
         r = self.round
-        if key in minigames.aliases(lc.get("approve_cmd")) and lc.get("enabled"):
+        ladder_on = bool(r and getattr(r, "key", "") == "ladder" and not r.over)
+        if key in minigames.aliases(lc.get("approve_cmd")) and (lc.get("enabled") or ladder_on):
+            if level >= 3 and ladder_on:             # 1.22.0 «سلم»: a mod says the words are real after all
+                who = arg.strip().lstrip("@").lower()
+                pick = next((p for p in reversed(r.pending) if not who or p[1].lower() == who), None)
+                if pick is None:
+                    await self._send("ما في كلمات تنتظر الموافقة.", payload, why="game")
+                else:
+                    await self._game_win(pick[0], pick[1], "، ".join(x for x in pick[2].split() if x)[:80])
+                return True
             if level >= 3 and r and getattr(r, "key", "letters") == "letters" and not r.over:
                 who = arg.strip().lstrip("@").lower()
                 pick = next((p for p in reversed(r.pending) if not who or p[1].lower() == who), None)
@@ -2309,6 +2318,8 @@ class TwitchBot(commands.Bot):
             if r.check(text, uid) == "win":
                 await self._game_win(uid, user, getattr(r, "win_text", "") or r.answer)
                 return True
+            if getattr(r, "near", None):              # 1.22.0 «سلم»: words the list doesn't know; a mod can !صح it
+                r.pending = (r.pending + [(uid, user, text)])[-20:]
             return False
         verdict = r.check(text, (lc.get("words") or {}).get(r.cat, []))
         if verdict == "win":

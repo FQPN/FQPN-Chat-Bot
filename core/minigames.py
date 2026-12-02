@@ -389,19 +389,25 @@ class QuickRound:
         return "win" if any(n == norm(a) for a in self.answers) else None
 
     def _ladder(self, t: str):
+        """1.22.0 (owner): real words only. «قا قي قو» or «لا لي لو» don't count: every word must be in core/ladder_words.py
+        (about 28,000 real Arabic words, little words like لا / لي / لو / من left out). A message that would have won with words
+        the list doesn't know is kept in self.pending, so a mod's !صح can still give that viewer the win."""
+        self.near = None
         if not t or t.startswith("!") or len(t) > 160:
             return None
-        want, letter, good = int(getattr(self, "count", 3)), norm(getattr(self, "letter", "")), []
+        want, letter, good, unknown = int(getattr(self, "count", 3)), norm(getattr(self, "letter", "")), [], []
         for w in re.split(r"[\s،,.؛;:!؟?]+", t):
             n = norm(w)
             if n.startswith("ال") and letter != "ا" and len(n) > 3:
                 n = n[2:]                            # «التمر» counts for ت
-            if len(n) < 2 or len(set(n)) < 2 or not n.startswith(letter) or n in good:
+            if len(n) < 2 or len(set(n)) < 2 or not n.startswith(letter) or n in good or n in unknown:
                 continue
-            good.append(n)
+            (good if real_word(n) else unknown).append(n)
         if len(good) >= want:
             self.win_text = "، ".join(x for x in t.split() if x)[:80]
             return "win"
+        if len(good) + len(unknown) >= want and all(len(u) >= 3 for u in unknown):
+            self.near = unknown                      # only real-looking ones (3+ letters) wait for a mod
         return None
 
     def _trivia(self, t: str, who):
@@ -500,6 +506,18 @@ LADDER_LETTERS = "ابتجحخدرزسشصعفقكلمنهوي"        # letters
 LADDER_WORDS = (2, 3, 4, 5)
 
 
+_REAL = None
+
+
+def real_word(n: str) -> bool:
+    """1.22.0 «سلم»: is this (already norm()-ed, without «ال») a real Arabic word? The list loads the first time it's needed."""
+    global _REAL
+    if _REAL is None:
+        from .ladder_words import WORDS
+        _REAL = WORDS
+    return n in _REAL
+
+
 def new_ladder(cfg: dict, avoid=(), clock=time.time, rng=random) -> QuickRound:
     """1.14.0 «سلم»: the fastest to write N different words starting with a letter."""
     n = int(cfg.get("words") or 3)
@@ -508,6 +526,7 @@ def new_ladder(cfg: dict, avoid=(), clock=time.time, rng=random) -> QuickRound:
     letter = rng.choice(letters)
     r = QuickRound("ladder", letter, [letter], int(cfg.get("round_seconds") or 30), clock)
     r.letter, r.count, r.win_text = letter, n, ""
+    r.pending, r.near = [], None                     # 1.22.0: near wins with words the list doesn't know (for a mod's !صح)
     return r
 
 
