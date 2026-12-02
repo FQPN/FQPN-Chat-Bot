@@ -21,6 +21,7 @@ from twitchio.ext import commands
 from . import followdates
 from . import viewerstats
 from . import chatbox
+from . import onebot
 from . import arena
 from . import gameradar
 from . import points, servermode, streamgames, sendgate
@@ -463,7 +464,7 @@ class TwitchBot(commands.Bot):
         1.13.0: `reply` (a command's "Reply to the sender") answers as a reply to the viewer's message; otherwise it is a
         normal message, whichever account sends it (the shared bot account used to always reply)."""
         text = text.strip()
-        if not text:
+        if not text or onebot.QUIET:        # 1.22.0: the app is open on the PC, so this (website) bot sends nothing
             return
         owner = self.create_partialuser(self.owner_id)
 
@@ -1602,6 +1603,8 @@ class TwitchBot(commands.Bot):
         # streamer's account), only the bot's own replies.
         if self._is_own_echo(payload):
             self._cb_add(payload, bot=True)            # 1.18.0: the Chat box (core/chatbox.py)
+            return
+        if onebot.QUIET:        # 1.22.0: the app on the PC answers this chat; the website bot only listens (no games, no counts twice)
             return
         try:            # 1.21.0: what the streamer (or someone on the bot account) types counts toward Twitch's limits too
             cid = str(getattr(payload.chatter, "id", "") or "")

@@ -5,7 +5,7 @@ import time
 
 from core import servermode
 servermode.apply()          # 1.22.0: on the server, every file goes to the streamer's own folder (before anything reads them)
-from core import accounts, auth, botauth, dashboard, desktop, donations, editor, notify, publiclist, updater, usage, watchdog
+from core import accounts, auth, botauth, dashboard, desktop, donations, editor, notify, onebot, publiclist, updater, usage, watchdog
 try:
     from core.greetings import DEVELOPERS as DEVELOPER_IDS      # (the developers' own channels are never turned off)
 except Exception:
@@ -365,7 +365,7 @@ async def remove_channel(runtimes: dict, cid, forget_login: bool = False) -> Non
     bot = rt.state.get("bot")
     if rt.task:
         rt.task.cancel()
-    for k in ("watchdog_task", "publist_task", "editor_task", "usage_task", "avatar_task", "mod_task"):
+    for k in ("watchdog_task", "publist_task", "editor_task", "onebot_task", "usage_task", "avatar_task", "mod_task"):
         t = rt.state.get(k)          # 1.15.0: the removed channel's helpers stop too (they kept running before)
         if isinstance(t, asyncio.Task) and not t.done():
             t.cancel()
@@ -402,6 +402,7 @@ async def channel_loop(rt: Runtime, runtimes: dict):
     state["publist_syncer"] = publiclist.Syncer(store, state)    # the public command list website
     state["publist_task"] = asyncio.create_task(state["publist_syncer"].run())
     state["editor_task"] = asyncio.create_task(editor.Syncer(store, state).run())     # 1.13.0: the editor link's edits
+    state["onebot_task"] = asyncio.create_task(onebot.Guard().run())     # 1.22.0: the app and the website version never both answer
     state["banned"] = bool((store.get("usage_state") or {}).get("banned"))     # the last answer, until the website says otherwise
     state["usage_task"] = asyncio.create_task(usage.Reporter(state, store=store, on_change=lambda: dashboard.restart_bot(state)).run())     # channel name + app version, once a day (Settings > App explains it)
     last_error_notice = 0.0

@@ -18,6 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
+from . import onebot
 from . import accounts, auth, botauth, cmdhistory, counters as counters_mod, desktop, editor, events, greetings, manage, minigames, moderation, notify, pinfirst, publiclist, support, updater, blocks
 from .store import EmptySaveRefused, Store
 
@@ -1175,6 +1176,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             "radar": _radar_brief(),                      # 1.20.0: Game Radar: the game open now, a question waiting
             "avatar": state.get("avatar") if account else None,
             "lost": bool(state.get("lost")),
+            "quiet": bool(servermode.ON and onebot.QUIET),   # 1.22.0: the website bot is quiet because the app is open on the PC
             "health": health_info(state),
             "bot_account": bot_account_info(state, store.get("settings")),
             "donations": donation_status(state),

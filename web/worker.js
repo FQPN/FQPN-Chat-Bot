@@ -142,6 +142,7 @@ async function handle(req, env) {
     return support(req, env);
   }
   if (path === "/api/move") return move(req, env, url);     // 1.22.0: Move your setup between the app and the website
+  if (path === "/api/alive") return alive(req, env, url);   // 1.22.0: one bot per channel (the app wins over the website version)
   if (path === "/api/dev/users") {
     if (req.method !== "GET") return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
     return devUsers(req, env);
@@ -2386,6 +2387,35 @@ me().then(function(m){ME=m;
 // the other side picks it up when the streamer presses "Get it". Only the channel's own Twitch login can send or get
 // its setup. Kept packed (gzip) for 7 days at most, one per direction; it's deleted once it was used.
 const MOVE_DAYS = 7, MOVE_MAX = 1800000;
+
+// ---------- 1.22.0: one bot per channel ----------
+// The PC app says "I'm running" (POST, about every 45 s). The website version asks (GET ?side=web, about every 30 s) and
+// stays quiet while the app was heard from in the last ALIVE_FOR seconds. Only channels that signed in on the website
+// are written down; for everyone else the app is told { web: false } and asks rarely (no D1 write).
+const ALIVE_FOR = 100;
+let aliveReady = false;
+async function alive(req, env, url) {
+  const who = await whoIs(req, env);
+  if (who.error) return json({ error: who.error }, who.status);
+  if (!aliveReady) {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS web_alive (user_id TEXT PRIMARY KEY, at INTEGER NOT NULL)").run();
+    aliveReady = true;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (req.method === "POST") {
+    const web = await env.DB.prepare("SELECT 1 AS x FROM web_users WHERE user_id = ?").bind(who.userId).first();
+    if (!web) return json({ ok: true, web: false }, 200, { "Cache-Control": "no-store" });
+    await env.DB.prepare("INSERT OR REPLACE INTO web_alive (user_id, at) VALUES (?, ?)").bind(who.userId, now).run();
+    return json({ ok: true, web: true }, 200, { "Cache-Control": "no-store" });
+  }
+  if (req.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM web_alive WHERE user_id = ?").bind(who.userId).run();
+    return json({ ok: true });
+  }
+  if (req.method !== "GET") return json({ error: "Method not allowed." }, 405, { Allow: "GET, POST, DELETE" });
+  const row = await env.DB.prepare("SELECT at FROM web_alive WHERE user_id = ?").bind(who.userId).first();
+  return json({ app: !!row && row.at > now - ALIVE_FOR }, 200, { "Cache-Control": "no-store" });
+}
 
 async function moveTable(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS web_move (user_id TEXT NOT NULL, side TEXT NOT NULL, data TEXT NOT NULL, summary TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, side))").run();
