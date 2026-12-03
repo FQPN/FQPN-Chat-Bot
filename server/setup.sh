@@ -27,6 +27,7 @@ say() { printf '\n\033[1;31m==>\033[0m \033[1m%s\033[0m\n' "$*"; }
 
 say "1/8  Updating the server and installing what's needed"
 export DEBIAN_FRONTEND=noninteractive
+rm -f /etc/apt/sources.list.d/cloudflared.list /etc/apt/sources.list.d/cloudflare-main.list     # (an older setup added Cloudflare's apt list; its signing key changed and it would stop the update below)
 apt-get update -q
 apt-get install -y -q python3 python3-venv python3-pip git curl ca-certificates unattended-upgrades tzdata
 timedatectl set-timezone Asia/Riyadh || true
