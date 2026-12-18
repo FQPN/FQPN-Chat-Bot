@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.22.1
+- **Users page (developers only):** it now lists the website's users too. A new column shows, with icons, whether a channel uses the app, the website or both; the totals show how many use each; and tabs (All, App, Website) filter the list. The Version and First seen columns still hide on small screens, in the right places. Needs the new worker.js on the website.
+- **Big entrance waits for your scene transition (Overlays › Other › First in chat › "Wait after scene switch").** With a scene transition in OBS (a stinger, fade...), the entrance used to play underneath it, so only the end was visible. Choose how long to wait (None, 0.5 to 5 seconds); the entrance then plays after the transition. It only waits when the scene is switched to or the overlay loads: when someone really is first, and "Play it", still play at once. If you switch away again before the wait ends, nothing plays. The default is None, so nothing changes until you set it.
+
 ## 1.22.0
 - **Move your setup (Settings › App).** One button sends your commands, timers, events, games and settings from the app to the website version (or from the website back to the app); on the other side, "Use it" puts them in place. A copy of what was there is saved first, and your Twitch login is never sent.
 - **The website version (fqpnbot.com, testing):** sign in with Twitch and your bot runs on our server, with the same dashboard as the app (Overlays, the Arena and Channel points work there too: OBS opens your overlay through your own private link, with a New link button if it ever leaks; Voice, Hotkeys and Game Radar need your PC, so they show an APP tag and a Download the app card). On a phone it has its own layout: a bottom bar (Dashboard, Commands, Timers, Settings) and Menu as big tiles.

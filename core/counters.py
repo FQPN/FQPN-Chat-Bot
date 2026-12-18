@@ -155,6 +155,20 @@ def _one_line(v) -> str:
     return re.sub(r"\s+", " ", str(v if v is not None else "")).strip()[:FIRST_TEXT_MAX]
 
 
+FIRST_WAIT_MAX = 5.0
+
+
+def _wait(v) -> float:
+    """1.22.1: seconds to wait after a scene switch (0 to 5, in steps of 0.5); anything else is 0."""
+    try:
+        w = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    if w != w or w <= 0:
+        return 0.0
+    return round(min(w, FIRST_WAIT_MAX) * 2) / 2
+
+
 def first_look(store) -> dict:
     """1.19.0 (Overlays > First in chat): which of the ten looks, and the two lines of text you can write yourself.
     An empty text means the app's own wording, in whichever language the app is in."""
@@ -163,13 +177,16 @@ def first_look(store) -> dict:
     return {"style": style if style in FIRST_STYLES else FIRST_STYLES[0],
             "who": _one_line(ov.get("first_who")), "label": _one_line(ov.get("first_label")),
             "moment": ov.get("first_moment", True) is not False,   # 1.22.0: the big entrance (First Moment), on unless switched off
-            "mt": int(ov.get("first_mt") or 0)}                    # 1.22.0: when "Play it" was last pressed (the overlay plays it once)
+            "mt": int(ov.get("first_mt") or 0),                    # 1.22.0: when "Play it" was last pressed (the overlay plays it once)
+            "wait": _wait(ov.get("first_wait"))}                   # 1.22.1: seconds the big entrance waits after a scene switch in OBS
 
 
-def set_first_look(store, style=None, who=None, label=None, moment=None) -> None:
+def set_first_look(store, style=None, who=None, label=None, moment=None, wait=None) -> None:
     ov = dict(store.get("counter_overlay") or {})
     if moment is not None:
         ov["first_moment"] = bool(moment)
+    if wait is not None:
+        ov["first_wait"] = _wait(wait)
     if style is not None:
         if style not in FIRST_STYLES:
             raise CounterError("That isn't one of the looks.")
@@ -242,7 +259,7 @@ def act(store, action: str, body: dict, validate_commands=None, clash=None) -> N
         set_first(store, body.get("show"))
         return
     if action == "first_look":             # 1.19.0: its look, and your own two texts
-        set_first_look(store, body.get("style"), body.get("who"), body.get("label"), body.get("moment"))
+        set_first_look(store, body.get("style"), body.get("who"), body.get("label"), body.get("moment"), body.get("wait"))
         return
     if action == "first_moment_test":      # 1.22.0: Overlays > Other > First in chat > "Play it": the overlay (OBS and the preview) plays it now
         store.save("counter_overlay", dict(store.get("counter_overlay") or {}, first_mt=int(time.time())))

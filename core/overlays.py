@@ -771,23 +771,30 @@ function cardHTML(f){var user=f.won?f.user:"Test_1",n=f.won?(+f.streak||0):5,pic
 function stopAll(){GEN++;tm.forEach(clearTimeout);tm=[];if(!ROOT)return;ROOT.getAnimations({subtree:true}).forEach(function(a){if(!(window.CSSAnimation&&a instanceof CSSAnimation))a.cancel()});
   $("fmfx").innerHTML="";$("fmsvg").innerHTML="";$("fmmv").innerHTML=""}
 function go(f){if(!f||!document.body.animate)return;var now=Date.now();if(BUSY||now-LASTGO<1500)return;
-  setup();stopAll();LASTGO=now;BUSY=1;var style=M[f.style]?f.style:"pill";fonts(style);
+  clearWait();setup();stopAll();LASTGO=now;BUSY=1;var style=M[f.style]?f.style:"pill";fonts(style);
   TGT=f.won?real():null;U=Math.max(.3,innerWidth/1100);STK=f.won?Math.max(1,+f.streak||1):5;
   var s0=parseFloat(getComputedStyle(document.body).getPropertyValue("--s0"))||1,k=TGT?(+TGT.dataset.k||1):1;CS=s0*Math.max(3.2,k*1.6);
   var c=$("card");c.style.setProperty("--cs",CS);c.style.visibility="";c.style.opacity=0;$("mv").innerHTML='<div class="first fs-'+style+'">'+cardHTML(f)+'</div>';
   if(TGT)document.body.classList.add("fmhide");
   var g=GEN;setTimeout(function(){if(g==GEN&&BUSY){document.body.classList.remove("fmhide");done()}},9500);   /* never leave the real one hidden */
   try{M[style]()}catch(e){console.log(e);document.body.classList.remove("fmhide");stopAll();done()}}
-var LAST=null,MT=null,SEEN=false;
+var LAST=null,MT=null,SEEN=false,PEND=null;
+/* 1.22.1: with a scene transition (stinger, fade...) OBS says "active" when the transition STARTS, so the entrance played under it.
+   Overlays > Other > First in chat > "Wait after scene switch" holds the replay back for that long. Only the replays from a scene switch
+   or from the overlay loading wait; someone really being first, and "Play it", still play at once. */
+function waitMs(f){var w=parseFloat(f&&f.wait);return w>0?Math.min(w,5)*1000:0}
+function clearWait(){if(PEND){clearTimeout(PEND);PEND=null}}
+function later(f){clearWait();var ms=waitMs(f);if(!ms){go(f);return}
+  PEND=setTimeout(function(){PEND=null;var g=LAST||f;if(!EDIT&&!document.hidden&&g&&g.won&&!g.over&&g.moment!==false)go(g)},ms)}
 /* called by drawFirst every time the app answers (about once a second) */
 function see(f,prev){LAST=f;if(!f)return;
   if(f.mt!==undefined){if(MT===null)MT=f.mt;else if(f.mt!==MT){MT=f.mt;if(Date.now()/1000-f.mt<30)go(f)}}    /* Overlays > Other > Play it */
   if(EDIT||f.moment===false||!f.won||f.over){SEEN=true;return}
   var live=prev!=null&&String(prev).indexOf("wait")==0;      /* someone just wrote first, while the overlay is open */
-  if((!SEEN||live)&&!document.hidden)go(f);SEEN=true}
-function active(){var f=LAST;if(!EDIT&&f&&f.won&&!f.over&&f.moment!==false)go(f)}
+  if(!document.hidden){if(live)go(f);else if(!SEEN)later(f)}SEEN=true}
+function active(){var f=LAST;if(!EDIT&&f&&f.won&&!f.over&&f.moment!==false)later(f)}
 /* OBS: the scene with this Browser Source was switched to */
-addEventListener("obsSourceActiveChanged",function(e){if(e&&e.detail&&e.detail.active)active()});
+addEventListener("obsSourceActiveChanged",function(e){if(e&&e.detail){if(e.detail.active)active();else clearWait()}});   /* switched away again before the wait ended: nothing plays unseen */
 return {see:see,go:go,busy:function(){return BUSY}};
 })();
 

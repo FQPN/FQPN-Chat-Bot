@@ -1020,6 +1020,24 @@ async function devUsers(req, env) {
   const rows = (await env.DB.prepare("SELECT s.user_id, s.login, s.display, s.version, s.first_seen, s.last_seen, (b.user_id IS NOT NULL) AS banned, " +
                                      "(l.login IS NOT NULL) AS has_list FROM seen s LEFT JOIN bans b ON b.user_id = s.user_id " +
                                      "LEFT JOIN lists l ON l.login = s.login ORDER BY s.last_seen DESC").all()).results || [];
+  // 1.22.1: the website's users too. Each row says if the channel uses the app (a report arrived) and/or the website (it signed in there).
+  const webMap = new Map();
+  let webOnly = [];
+  try {
+    await webTables(env.DB);
+    for (const w of (await env.DB.prepare("SELECT user_id, first, last FROM web_users").all()).results || []) webMap.set(String(w.user_id), w);
+    const known = new Set(rows.map((r) => String(r.user_id)));
+    webOnly = ((await env.DB.prepare("SELECT w.user_id AS user_id, w.login AS login, w.first AS first_seen, w.last AS last_seen, (b.user_id IS NOT NULL) AS banned, " +
+                                     "(l.login IS NOT NULL) AS has_list FROM web_users w LEFT JOIN bans b ON b.user_id = w.user_id LEFT JOIN lists l ON l.login = w.login").all()).results || [])
+      .filter((r) => !known.has(String(r.user_id))).map((r) => ({ ...r, display: null, version: null, app: false, web: true }));
+  } catch { webOnly = [] }                 // the website side is extra: if it fails, the app users still show
+  for (const r of rows) {
+    const w = webMap.get(String(r.user_id));
+    r.app = true; r.web = !!w;
+    if (w) { r.first_seen = Math.min(Number(r.first_seen) || w.first, Number(w.first) || r.first_seen); r.last_seen = Math.max(Number(r.last_seen) || 0, Number(w.last) || 0) }
+  }
+  rows.push(...webOnly);
+  rows.sort((a, b) => (Number(b.last_seen) || 0) - (Number(a.last_seen) || 0));
   const live = await liveNow(d.who, rows.map((r) => String(r.user_id)));     // 1.14.0: who is live right now (null: Twitch didn't answer)
   // 1.22.0: today's names from Twitch (by ID), so a renamed channel shows its new name at once; the saved name is updated too
   const names = await namesNow(d.who, rows.map((r) => String(r.user_id)));
@@ -1032,7 +1050,7 @@ async function devUsers(req, env) {
   const gp = await env.DB.prepare("SELECT greet FROM dev_prefs WHERE user_id = ?").bind(d.who.userId).first();
   return json({ now: Math.floor(Date.now() / 1000), live_checked: live !== null, greet: !gp || !!gp.greet, users: rows.map((r) => {
     const l = live && live.get(String(r.user_id));
-    return { ...r, banned: !!r.banned, developer: DEVELOPERS.has(String(r.user_id)), has_list: !!r.has_list,
+    return { ...r, app: !!r.app, web: !!r.web, banned: !!r.banned, developer: DEVELOPERS.has(String(r.user_id)), has_list: !!r.has_list,
              live: live === null ? null : !!l, viewers: l ? l.viewers : 0, game: l ? l.game : "", live_since: l ? l.since : 0 };
   }) });
 }
