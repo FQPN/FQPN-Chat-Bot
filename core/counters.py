@@ -40,6 +40,12 @@ def note(store, name: str, how: str, by: str) -> None:
 _PLAIN = re.compile(r"\$\(count\s*\)", re.I)
 
 
+def has_counter(cmd: dict) -> bool:
+    """1.22.1: the command's reply has a counter ($(count), $(count name) or $(getcount name))."""
+    resp = str((cmd or {}).get("response") or "")
+    return bool(_USE.search(resp) or _PLAIN.search(resp))
+
+
 def reset_from_chat(store, owner: str, cmd: dict, by: str) -> list:
     """1.16.0 (owner): "!deaths reset" from a mod: every counter in this command's reply goes back to 0.
     Returns the counters reset (a plain $(count), the command's own counter, is "#"); [] = the reply has no counter."""
@@ -169,6 +175,12 @@ def _wait(v) -> float:
     return round(min(w, FIRST_WAIT_MAX) * 2) / 2
 
 
+def _color(v) -> str:
+    """1.22.1: First in chat's own colour, "#rrggbb", or "" for the look's own colours."""
+    v = str(v or "").strip().lower()
+    return v if re.fullmatch(r"#[0-9a-f]{6}", v) else ""
+
+
 def first_look(store) -> dict:
     """1.19.0 (Overlays > First in chat): which of the ten looks, and the two lines of text you can write yourself.
     An empty text means the app's own wording, in whichever language the app is in."""
@@ -178,11 +190,16 @@ def first_look(store) -> dict:
             "who": _one_line(ov.get("first_who")), "label": _one_line(ov.get("first_label")),
             "moment": ov.get("first_moment", True) is not False,   # 1.22.0: the big entrance (First Moment), on unless switched off
             "mt": int(ov.get("first_mt") or 0),                    # 1.22.0: when "Play it" was last pressed (the overlay plays it once)
-            "wait": _wait(ov.get("first_wait"))}                   # 1.22.1: seconds the big entrance waits after a scene switch in OBS
+            "wait": _wait(ov.get("first_wait")),                   # 1.22.1: seconds the big entrance waits after a scene switch in OBS
+            "color": _color(ov.get("first_color"))}                # 1.22.1: its own colour ("" = the look's own colours), not the app's accent
 
 
-def set_first_look(store, style=None, who=None, label=None, moment=None, wait=None) -> None:
+def set_first_look(store, style=None, who=None, label=None, moment=None, wait=None, color=None) -> None:
     ov = dict(store.get("counter_overlay") or {})
+    if color is not None:
+        if str(color).strip() and not _color(color):
+            raise CounterError("That isn't a colour (like #e5484d).")
+        ov["first_color"] = _color(color)
     if moment is not None:
         ov["first_moment"] = bool(moment)
     if wait is not None:
@@ -259,7 +276,8 @@ def act(store, action: str, body: dict, validate_commands=None, clash=None) -> N
         set_first(store, body.get("show"))
         return
     if action == "first_look":             # 1.19.0: its look, and your own two texts
-        set_first_look(store, body.get("style"), body.get("who"), body.get("label"), body.get("moment"), body.get("wait"))
+        set_first_look(store, body.get("style"), body.get("who"), body.get("label"), body.get("moment"), body.get("wait"),
+                       body.get("color"))
         return
     if action == "first_moment_test":      # 1.22.0: Overlays > Other > First in chat > "Play it": the overlay (OBS and the preview) plays it now
         store.save("counter_overlay", dict(store.get("counter_overlay") or {}, first_mt=int(time.time())))

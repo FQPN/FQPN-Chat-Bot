@@ -241,6 +241,10 @@ body.edit .ctr,body.edit .first,body.edit .abs{touch-action:none}
  font-family:var(--cbfont),'Segoe UI',system-ui,sans-serif;font-weight:500;color:#fff}
 .cbin{position:absolute;inset:0;padding:.3em .4em;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;gap:.3em}
 .cbox.top .cbin{flex-direction:column-reverse;justify-content:flex-end}
+/* 1.22.1: old lines fade out softly where they leave the box (no hard cut of their shadow or outline) */
+.cbin{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 1.8em);mask-image:linear-gradient(to bottom,transparent 0,#000 1.8em)}
+.cbox.top .cbin{-webkit-mask-image:linear-gradient(to top,transparent 0,#000 1.8em);mask-image:linear-gradient(to top,transparent 0,#000 1.8em)}
+.cbox.line .cbin{-webkit-mask-image:none;mask-image:none}
 .cm{position:relative;flex:none;max-width:100%;box-sizing:border-box;align-self:flex-start;text-align:start;overflow-wrap:anywhere}
 .cbox .cm{direction:ltr;text-align:left}.cbox:not(.line) .cbin{direction:ltr}   /* 1.18.0: badges and name always on the left, an Arabic message still reads right to left after them */
 .cm .body{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--lines);overflow:hidden}
@@ -524,6 +528,32 @@ function tearFirst(card){var r=card.getBoundingClientRect();if(!r.width||!card.a
 /* 1.22.0: First Moment. When someone is first in chat, a big version of their First in chat pill plays its own entrance
    (each of the ten looks has its own), then shrinks into the real pill in its place. It plays again every time the scene
    with this overlay becomes active in OBS (or the overlay loads), and from Overlays > Other > "Play it" as a test. */
+/* 1.22.1: First in chat's own colour (Overlays > Other > First in chat > Colour), apart from the app's accent. Every look and the big
+   entrance get it: each coloured part (pink, gold, green, red, blue... in any look) takes the chosen colour's hue and strength and keeps
+   its own lightness, so a dark shadow stays dark and a pale highlight stays pale; black, white and grey stay as they are. "" = the look's
+   own colours (nothing changes). */
+var FC="",FCH=null;
+function fcRgb2Hsl(r,g,b){r/=255;g/=255;b/=255;var mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2,h=0,s=0,d=mx-mn;
+  if(d){s=l>.5?d/(2-mx-mn):d/(mx+mn);h=mx==r?(g-b)/d+(g<b?6:0):mx==g?(b-r)/d+2:(r-g)/d+4;h*=60}return [h,s,l]}
+function fcHsl2Rgb(h,s,l){function f(n){var k=(n+h/30)%12,a=s*Math.min(l,1-l);return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1))))}return [f(0),f(8),f(4)]}
+function fcOne(r,g,b){var o=fcRgb2Hsl(r,g,b);if(o[1]<.2||o[2]<.02||o[2]>.97)return null;
+  return fcHsl2Rgb(FCH[0],Math.min(1,Math.max(FCH[1],.25)*(o[1]<.5?.8:1)),o[2])}
+function fcHex(a){return "#"+a.map(function(n){return("0"+n.toString(16)).slice(-2)}).join("")}
+var FCRE=/%23([0-9a-f]{6})(?![0-9a-z])|#([0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z])|rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*(?:[,\/]\s*([\d.]+%?)\s*)?\)/gi;
+function fcTint(str){if(!FCH||!str)return str;return String(str).replace(FCRE,function(m,u,h,r,g,b,a){
+  if(u||h){var x=u||h;if(x.length==3)x=x[0]+x[0]+x[1]+x[1]+x[2]+x[2];var n=parseInt(x,16),c=fcOne(n>>16,n>>8&255,n&255);return c?(u?"%23"+fcHex(c).slice(1):fcHex(c)):m}
+  var c2=fcOne(+r,+g,+b);if(!c2)return m;return a==null?"rgb("+c2.join(",")+")":"rgba("+c2.join(",")+","+a+")"})}
+function fcSheet(){var old=document.getElementById("fctint");if(old)old.remove();if(!FCH)return;var out=[];
+  function walk(rules,into){for(var i=0;i<rules.length;i++){var r=rules[i];
+    if(r.type==1&&/\.fs-|\.first\b|#fm\b/.test(r.selectorText||"")){into.push(r.selectorText.split(",").map(function(x){return "body.fcol "+x.trim()}).join(",")+"{"+fcTint(r.style.cssText)+"}")}
+    else if(r.type==4&&r.cssRules){var inner=[];walk(r.cssRules,inner);if(inner.length)into.push("@media "+r.conditionText+"{"+inner.join("")+"}")}}}
+  for(var i=0;i<document.styleSheets.length;i++){var sh=document.styleSheets[i],rs;try{rs=sh.cssRules}catch(e){continue}if(rs)walk(rs,out)}
+  var a2=fcHsl2Rgb(FCH[0],FCH[1],Math.min(.85,FCH[2]+.2));
+  out.push("body.fcol .first,body.fcol #fm{--acc:"+FC+";--acc2:"+fcHex(a2)+";--gold:"+fcTint("#f5c451")+"}");
+  var st=document.createElement("style");st.id="fctint";st.textContent=out.join("\n");document.head.appendChild(st)}
+function fcSet(c){c=/^#[0-9a-f]{6}$/i.test(c||"")?c.toLowerCase():"";if(c===FC)return;FC=c;
+  if(c){var n=parseInt(c.slice(1),16);FCH=fcRgb2Hsl(n>>16,n>>8&255,n&255)}else FCH=null;
+  fcSheet();document.body.classList.toggle("fcol",!!FCH)}
 var FM=(function(){
 var ROOT=null,BUSY=0,LASTGO=0,GEN=0,tm=[],TGT=null,STK=1,CS=2,U=1,FONTS_OK={};
 var MTX={en:{title:"FIRST IN CHAT",bow:"first in chat",stamp:"FIRST",log1:"> scanning chat...",log2:"> first message found  [OK]",p1:"PLAYER 1",fst:"FIRST!",mk:"first!"},
@@ -534,19 +564,19 @@ function fonts(style){var k=FONTQ[style];if(k===undefined||FONTS_OK[style])retur
 function T(){return MTX[lang]||MTX.en}
 function $(i){return document.getElementById({stage:"fm",dark:"fmdark",svg:"fmsvg",card:"fmcard",mv:"fmmv",wash:"fmwash",stagefx:"fmfx"}[i]||i)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
-function A(el,kf,o){return el.animate(kf,Object.assign({fill:"both"},o))}
+function A(el,kf,o){if(FCH)kf=kf.map(function(k){var o2={};for(var x in k)o2[x]=typeof k[x]=="string"?fcTint(k[x]):k[x];return o2});return el.animate(kf,Object.assign({fill:"both"},o))}
 function at(ms,f){var g=GEN;tm.push(setTimeout(function(){if(g==GEN)f()},ms))}
 function rr(el){var r=el.getBoundingClientRect();return {x:r.left,y:r.top,w:r.width,h:r.height,cx:r.left+r.width/2,cy:r.top+r.height/2}}
-function part(cls,css,x,y,kf,o){var e=document.createElement("i");e.className="fmpt "+(cls||"");e.style.cssText=css;e.style.left=x+"px";e.style.top=y+"px";$("stagefx").appendChild(e);
+function part(cls,css,x,y,kf,o){var e=document.createElement("i");e.className="fmpt "+(cls||"");e.style.cssText=fcTint(css);e.style.left=x+"px";e.style.top=y+"px";$("stagefx").appendChild(e);
   var a=A(e,kf,Object.assign({fill:"none"},o));a.onfinish=function(){e.remove()};return e}
-function dark(bg,op,dur,delay){var d=$("dark");d.style.background=bg;return A(d,[{opacity:0},{opacity:op}],{duration:dur||450,delay:delay||0,easing:"ease-out"})}
+function dark(bg,op,dur,delay){var d=$("dark");d.style.background=fcTint(bg);return A(d,[{opacity:0},{opacity:op}],{duration:dur||450,delay:delay||0,easing:"ease-out"})}
 function undark(dur,delay){var d=$("dark"),o=+getComputedStyle(d).opacity;A(d,[{opacity:o},{opacity:0}],{duration:dur||800,delay:delay||0,easing:"ease-in-out"})}
-function wash(bg,kf,o){var w=$("wash");w.style.background=bg;A(w,kf,o)}
+function wash(bg,kf,o){var w=$("wash");w.style.background=fcTint(bg);A(w,kf,o)}
 function shake(px,dur){px*=Math.max(.5,U);$("stage").animate([{transform:"none"},{transform:"translate("+(-px)+"px,"+(px*.6)+"px)"},{transform:"translate("+px*.8+"px,"+(-px*.6)+"px)"},{transform:"translate("+(-px*.4)+"px,"+(-px*.4)+"px)"},{transform:"translate("+px*.2+"px,"+px*.2+"px)"},{transform:"none"}],{duration:dur||380})}
 function stream(ms,every,fn){var g=GEN,end=performance.now()+ms,last=0;(function f(now){if(now>end||g!=GEN)return;if(now-last>every){last=now;fn()}requestAnimationFrame(f)})(performance.now())}
 function cf(){return $("mv").querySelector(".first")}
 function pf(){return TGT}
-function deco(html){$("mv").insertAdjacentHTML("afterbegin",html)}
+function deco(html){$("mv").insertAdjacentHTML("afterbegin",fcTint(html))}
 function title(cls,html){deco('<div class="ttl '+cls+'" id="ttl">'+html+'</div>')}
 function ttlIn(kf,o){A($("ttl"),kf,o)}
 function ttlOut(){var t=$("ttl");if(t)A(t,[{opacity:getComputedStyle(t).opacity},{opacity:0}],{duration:260,easing:"ease-in"})}
@@ -724,7 +754,7 @@ M.tape=function(){var r=rr($("stage")),ar=lang=="ar",D=720,ST=350,IMP=ST+D,TAN=[
   var st=f.querySelector(".st"),path='<path pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" stroke="#e0263a" stroke-width="'+sw+'" opacity=".92" d="M'+(x+w*.1)+' '+(y-p*.3)+' C '+(x+w+p*1.8)+' '+(y-p*1.3)+', '+(x+w+p*1.5)+' '+(y+h+p)+', '+(x+w*.5)+' '+(y+h+p*.7)+' S '+(x-p*1.7)+' '+(y+h*.4)+', '+(x+w*.3)+' '+(y-p*1.1)+'"/>';
   if(st){var sr=st.getBoundingClientRect(),sx=(sr.left-fr.left)*k,sy=(sr.bottom-fr.top)*k+p*.5,swd=sr.width*k,d="M"+sx+" "+sy;for(var i=1;i<=8;i++)d+=" Q "+(sx+swd*(i-.5)/8)+" "+(sy+(i%2?p*.6:-p*.6))+" "+(sx+swd*i/8)+" "+sy;
     path+='<path pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" stroke="#2b2410" stroke-width="'+(sw*.8)+'" opacity=".8" d="'+d+'"/>'}
-  $("scrib").innerHTML=path;var ps=$("scrib").querySelectorAll("path");
+  $("scrib").innerHTML=fcTint(path);var ps=$("scrib").querySelectorAll("path");
   A(ps[0],[{strokeDashoffset:100},{strokeDashoffset:0}],{duration:520,delay:IMP+1000,easing:"ease-in-out"});if(ps[1])A(ps[1],[{strokeDashoffset:100},{strokeDashoffset:0}],{duration:380,delay:IMP+1450,easing:"linear"});
   at(IMP+950,function(){var t=rr($("ttl"));for(var i=0;i<3;i++){var a=(ar?-1:1)*(-.9+i*.45)+(ar?Math.PI:0),L=10+6*U*2;part("","width:"+L+"px;height:"+Math.max(2,2.2*CS*.8)+"px;border-radius:2px;background:#e0263a;transform-origin:0 50%;transform:rotate("+(a*57.3)+"deg)",ar?t.x-4:t.x+t.w+4,t.cy,
     [{transform:"rotate("+(a*57.3)+"deg) scaleX(0)",opacity:1},{transform:"rotate("+(a*57.3)+"deg) scaleX(1)",opacity:1,offset:.25},{transform:"rotate("+(a*57.3)+"deg) scaleX(1)",opacity:1,offset:.85},{transform:"rotate("+(a*57.3)+"deg) scaleX(1)",opacity:0}],{duration:1800,delay:i*70})}});
@@ -771,34 +801,38 @@ function cardHTML(f){var user=f.won?f.user:"Test_1",n=f.won?(+f.streak||0):5,pic
 function stopAll(){GEN++;tm.forEach(clearTimeout);tm=[];if(!ROOT)return;ROOT.getAnimations({subtree:true}).forEach(function(a){if(!(window.CSSAnimation&&a instanceof CSSAnimation))a.cancel()});
   $("fmfx").innerHTML="";$("fmsvg").innerHTML="";$("fmmv").innerHTML=""}
 function go(f){if(!f||!document.body.animate)return;var now=Date.now();if(BUSY||now-LASTGO<1500)return;
-  clearWait();setup();stopAll();LASTGO=now;BUSY=1;var style=M[f.style]?f.style:"pill";fonts(style);
+  clearWait();setup();stopAll();LASTGO=now;BUSY=1;markPlayed(f);var style=M[f.style]?f.style:"pill";fonts(style);
   TGT=f.won?real():null;U=Math.max(.3,innerWidth/1100);STK=f.won?Math.max(1,+f.streak||1):5;
   var s0=parseFloat(getComputedStyle(document.body).getPropertyValue("--s0"))||1,k=TGT?(+TGT.dataset.k||1):1;CS=s0*Math.max(3.2,k*1.6);
   var c=$("card");c.style.setProperty("--cs",CS);c.style.visibility="";c.style.opacity=0;$("mv").innerHTML='<div class="first fs-'+style+'">'+cardHTML(f)+'</div>';
   if(TGT)document.body.classList.add("fmhide");
   var g=GEN;setTimeout(function(){if(g==GEN&&BUSY){document.body.classList.remove("fmhide");done()}},9500);   /* never leave the real one hidden */
   try{M[style]()}catch(e){console.log(e);document.body.classList.remove("fmhide");stopAll();done()}}
-var LAST=null,MT=null,SEEN=false,PEND=null;
+var LAST=null,MT=null,SEEN=false,PEND=null,PLAYED={};
+/* 1.22.1: the big entrance plays ONCE per stream (not on every scene switch). Remembered per stream (f.sid) in this page and in the
+   browser's storage, so a reload or another scene's Browser Source doesn't play it again. "Play it" still replays it. */
+function played(f){if(!f||!f.sid)return false;if(PLAYED[f.sid])return true;try{return localStorage.getItem("fm_played")==f.sid}catch(e){return false}}
+function markPlayed(f){if(!f||!f.won||!f.sid||EDIT)return;PLAYED[f.sid]=1;try{localStorage.setItem("fm_played",f.sid)}catch(e){}}
 /* 1.22.1: with a scene transition (stinger, fade...) OBS says "active" when the transition STARTS, so the entrance played under it.
    Overlays > Other > First in chat > "Wait after scene switch" holds the replay back for that long. Only the replays from a scene switch
    or from the overlay loading wait; someone really being first, and "Play it", still play at once. */
 function waitMs(f){var w=parseFloat(f&&f.wait);return w>0?Math.min(w,5)*1000:0}
 function clearWait(){if(PEND){clearTimeout(PEND);PEND=null}}
 function later(f){clearWait();var ms=waitMs(f);if(!ms){go(f);return}
-  PEND=setTimeout(function(){PEND=null;var g=LAST||f;if(!EDIT&&!document.hidden&&g&&g.won&&!g.over&&g.moment!==false)go(g)},ms)}
+  PEND=setTimeout(function(){PEND=null;var g=LAST||f;if(!EDIT&&!document.hidden&&g&&g.won&&!g.over&&g.moment!==false&&!played(g))go(g)},ms)}
 /* called by drawFirst every time the app answers (about once a second) */
 function see(f,prev){LAST=f;if(!f)return;
   if(f.mt!==undefined){if(MT===null)MT=f.mt;else if(f.mt!==MT){MT=f.mt;if(Date.now()/1000-f.mt<30)go(f)}}    /* Overlays > Other > Play it */
   if(EDIT||f.moment===false||!f.won||f.over){SEEN=true;return}
   var live=prev!=null&&String(prev).indexOf("wait")==0;      /* someone just wrote first, while the overlay is open */
-  if(!document.hidden){if(live)go(f);else if(!SEEN)later(f)}SEEN=true}
-function active(){var f=LAST;if(!EDIT&&f&&f.won&&!f.over&&f.moment!==false)later(f)}
+  if(!document.hidden){if(live)go(f);else if(!SEEN&&!played(f))later(f)}SEEN=true}
+function active(){var f=LAST;if(!EDIT&&f&&f.won&&!f.over&&f.moment!==false&&!played(f))later(f)}
 /* OBS: the scene with this Browser Source was switched to */
 addEventListener("obsSourceActiveChanged",function(e){if(e&&e.detail){if(e.detail.active)active();else clearWait()}});   /* switched away again before the wait ended: nothing plays unseen */
 return {see:see,go:go,busy:function(){return BUSY}};
 })();
 
-function drawFirst(f){var p=firstKey;drawFirst0(f);try{FM.see(f,p)}catch(e){console.log(e)}}
+function drawFirst(f){var p=firstKey;fcSet(f&&f.color);drawFirst0(f);if(!showF)return;try{FM.see(f,p)}catch(e){console.log(e)}}   /* 1.22.1: no First in chat on this link (the Chat box's own link, ?first=0): no big entrance either */
 function drawFirst0(f){var cur=document.querySelector("#z>.first,#abs>.first");
   if(!showF||!f||(f.over&&!EDIT)){if(cur){if(f&&f.over&&!f.won&&String(firstKey).indexOf("wait")==0)tearFirst(cur);else cur.remove()}firstKey=null;return}   /* 1.18.0: time's up and nobody was first: gone (1.19.0: torn in two, falling) */
   var fs="fs-"+(f.style||"pill"),who=f.who||tx("who"),lab=f.label||tx("first");   /* 1.19.0: the look, and your own two texts */
@@ -2908,12 +2942,14 @@ function ZO(){return U*.42}
 function NZ(){return Math.min(W/1920,H/1080)}
 function rwOn(){return RW.length||RFX.length||RSTN.length||RBAN.length}
 function rwBanner(ev,k){RBAN.push({u:ev.n||ev.u||'',k:k,t:0,life:3.4})}
-function rwKnock(b,x,force){if(b.dead||b.fall>0||b.hurt>0||b.leaving)return;b.shield=0;b.dress=0;b.dn=0;b.et=-1;b.qeat='';b.ult=0;b.jmp=0;b.bf=null;b.swing=0;
+function rwKnock(b,x,force){if(b.dead||b.fall>0||b.hurt>0||b.leaving)return;
+  if(b.shield>T){spark(b.x,G-46*b.s*U,7);return}     /* 1.22.1: !protect armor stops the nuke and falling objects; only the ULTRA KILL (ultraHit) still takes it off */
+  b.shield=0;b.dress=0;b.dn=0;b.et=-1;b.qeat='';b.ult=0;b.jmp=0;b.bf=null;b.swing=0;
   b.hurt=HURT;b.by_=null;b.fd=b.x<x?-1:1;b.flash=.16;b.kb=b.fd*force*U;b.rest=0;b.tn=0;if(isB())BEAR.hit({dir:b.fd},b);spark(b.x,G-46*b.s*U,10);
   if(BLD())burst(b.x,G-42*b.s*U,'#d3141f',12,'#8a0c13');else if(isS())burst(b.x,G-50*b.s*U,KX().c[0],12,KX().c[1])}
 function rwFall(ev){var o=ROBJ[ev.o]?ev.o:'anvil',L=LX(),R=RX(),x=L+(R-L)*Math.max(0,Math.min(1,+ev.x||.5));rwBanner(ev,'fall');
   RW.push({k:'drop',o:o,x:x,t:0,warn:1.1,fall:o=='meteor'?.42:.55,side:Math.random()<.5?-1:1,off:rnd(380,620),spin:rnd(-2,2)})}
-function rwNuke(ev){rwBanner(ev,'nuke');RW.push({k:'nuke',t:0,hit:{}})}
+function rwNuke(ev){RW.push({k:'nuke',t:0,hit:{}})}     /* 1.22.1: no "who redeemed" banner for the nuke */
 function rwStep(dt){
   RW.forEach(function(r){r.t+=dt;
     if(r.k=='drop'&&!r.hit&&r.t>=r.warn+r.fall){r.hit=1;r.land=r.t;var z=ZO(),R=ROBJ[r.o][2]*z,o=r.o;
@@ -2990,10 +3026,22 @@ function rwNukeDraw(r,pass){var n=NZ(),Wp=W/n,Hp=H/n,gy=G/n,cx=Wp/2,t=r.t,E=rwEa
   ctx.save();ctx.scale(n,n);
   if(pass=='front'&&t<NK.HIT){var on=Math.min(1,t/.3)*(t<NK.SIREN?1:Math.max(0,1-(t-NK.SIREN)/NK.FALL)),pul=.5+.5*Math.sin(t*11);
     var vg=ctx.createRadialGradient(Wp/2,Hp*.55,Hp*.2,Wp/2,Hp*.55,Hp*1.05);vg.addColorStop(0,'rgba(120,0,0,0)');vg.addColorStop(1,'rgba(190,10,10,'+(.22+.32*pul)*on+')');ctx.fillStyle=vg;ctx.fillRect(0,0,Wp,Hp);
-    ctx.save();ctx.globalAlpha=.85*on;for(var st=-2;st<Wp/90+4;st++){ctx.fillStyle=st%2?'#111':'#f2c230';var ox=(st*90+t*120)%(Wp+180)-90;ctx.beginPath();ctx.moveTo(ox,0);ctx.lineTo(ox+90,0);ctx.lineTo(ox+60,26);ctx.lineTo(ox-30,26);ctx.fill();
-      ctx.beginPath();ctx.moveTo(ox,Hp);ctx.lineTo(ox+90,Hp);ctx.lineTo(ox+60,Hp-26);ctx.lineTo(ox-30,Hp-26);ctx.fill()}ctx.restore();
-    ctx.save();ctx.globalAlpha=on*(.75+.25*pul);ctx.font='900 82px Outfit, sans-serif';ctx.textAlign='center';ctx.shadowColor='rgba(255,60,40,.9)';ctx.shadowBlur=30+20*pul;ctx.lineWidth=12;ctx.lineJoin='round';ctx.strokeStyle='#1a0505';
-    ctx.strokeText('NUKE INCOMING',Wp/2,Hp*.42);ctx.shadowBlur=0;var tg=ctx.createLinearGradient(0,Hp*.42-60,0,Hp*.42+10);tg.addColorStop(0,'#fff3b0');tg.addColorStop(1,'#f2a91d');ctx.fillStyle=tg;ctx.fillText('NUKE INCOMING',Wp/2,Hp*.42);ctx.restore()}
+    /* 1.22.1: two real-looking hazard tapes (slightly slanted, with shadow and shine) slide in and scroll in opposite directions */
+    var pin=Math.min(1,t/.35),pe=1-Math.pow(1-pin,3);
+    [[0,-1.4,1],[Hp,1.4,-1]].forEach(function(tp){var y0=tp[0],ang=tp[1]*Math.PI/180,dir=tp[2],th=46,hw=Wp*.75;
+      ctx.save();ctx.globalAlpha=on;ctx.translate(Wp/2+dir*(1-pe)*Wp,y0?y0-th/2-14:th/2+14);ctx.rotate(ang);
+      ctx.shadowColor='rgba(0,0,0,.6)';ctx.shadowBlur=16;ctx.shadowOffsetY=y0?-4:4;ctx.fillStyle='#ffcf2e';ctx.fillRect(-hw,-th/2,hw*2,th);ctx.shadowBlur=0;ctx.shadowOffsetY=0;
+      ctx.save();ctx.beginPath();ctx.rect(-hw,-th/2,hw*2,th);ctx.clip();ctx.fillStyle='#16130a';var sw=34,off=(t*140*dir)%(sw*2);
+      for(var x=-hw-sw*4+off;x<hw+sw*2;x+=sw*2){ctx.beginPath();ctx.moveTo(x,th/2);ctx.lineTo(x+sw,th/2);ctx.lineTo(x+sw+th,-th/2);ctx.lineTo(x+th,-th/2);ctx.closePath();ctx.fill()}
+      var gl=ctx.createLinearGradient(0,-th/2,0,th/2);gl.addColorStop(0,'rgba(255,255,255,.32)');gl.addColorStop(.38,'rgba(255,255,255,0)');gl.addColorStop(1,'rgba(0,0,0,.25)');ctx.fillStyle=gl;ctx.fillRect(-hw,-th/2,hw*2,th);ctx.restore();
+      ctx.fillStyle='#16130a';ctx.fillRect(-hw,-th/2,hw*2,3);ctx.fillRect(-hw,th/2-3,hw*2,3);ctx.restore()});
+    /* the alarm: pops in with a short shake, a radiation badge on each side, a glowing outline that pulses */
+    ctx.save();var tx='NUKE INCOMING',pp=Math.min(1,t/.28),pop=1+.45*Math.pow(1-pp,2),shk=t<.5?Math.sin(t*90)*3*(1-t/.5):0;
+    ctx.globalAlpha=on*(.82+.18*pul);ctx.font='900 92px Outfit, sans-serif';ctx.textAlign='center';ctx.lineJoin='round';
+    var wt=ctx.measureText(tx).width,fit=Math.min(1,(Wp-60)/(wt+220));ctx.translate(Wp/2+shk,Hp*.47);ctx.scale(pop*fit,pop*fit);
+    [-1,1].forEach(function(sd){var bx=sd*(wt/2+68);ctx.save();ctx.beginPath();ctx.arc(bx,-32,44,0,7);ctx.fillStyle='#ffcf2e';ctx.shadowColor='rgba(255,60,40,.85)';ctx.shadowBlur=26+18*pul;ctx.fill();ctx.shadowBlur=0;ctx.lineWidth=6;ctx.strokeStyle='#16130a';ctx.stroke();rwTre(bx,-32,26,'#16130a');ctx.restore()});
+    ctx.shadowColor='rgba(255,60,40,.9)';ctx.shadowBlur=30+20*pul;ctx.lineWidth=14;ctx.strokeStyle='#1a0505';ctx.strokeText(tx,0,0);ctx.shadowBlur=0;
+    var tg=ctx.createLinearGradient(0,-70,0,10);tg.addColorStop(0,'#fff6c2');tg.addColorStop(1,'#f2a91d');ctx.fillStyle=tg;ctx.fillText(tx,0,0);ctx.restore()}
   if(pass=='front'&&t>=NK.SIREN&&t<NK.HIT){var pf=(t-NK.SIREN)/NK.FALL,by=-260+(gy-110+260)*pf*pf,wob=Math.sin(t*9)*.05*(1-pf);
     var sw=60+150*pf,sg=ctx.createRadialGradient(cx,gy+8,4,cx,gy+8,sw);sg.addColorStop(0,'rgba(0,0,0,'+(.15+.45*pf)+')');sg.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=sg;ctx.beginPath();ctx.ellipse(cx,gy+8,sw,sw*.22,0,0,7);ctx.fill();
     ctx.save();ctx.globalAlpha=.35;ctx.strokeStyle='#ffffff';ctx.lineWidth=3;for(var k=0;k<5;k++){var lx=cx-50+k*25;ctx.beginPath();ctx.moveTo(lx,by-170-k%2*30);ctx.lineTo(lx,by-330-k*20);ctx.stroke()}ctx.restore();

@@ -851,16 +851,15 @@ class TwitchBot(commands.Bot):
         return when
 
     def _ctx(self, user: str, query: str = "", counter_key: str | None = None, chatter=None) -> Context:
-        uptime = (
-            format_duration((datetime.now(timezone.utc) - self.live_since).total_seconds())
-            if self.live_since else "offline"
-        )
+        up_s = (datetime.now(timezone.utc) - self.live_since).total_seconds() if self.live_since else None
+        uptime = format_duration(up_s) if up_s is not None else "offline"
         return Context(
             user=user,
             login=(getattr(chatter, "name", None) or user) if chatter is not None else user,
             query=query,
             channel=self.account["login"],
             uptime=uptime,
+            uptime_seconds=up_s,
             viewers=self.viewers,
             count=(lambda: self._bump(counter_key)) if counter_key else (lambda: 0),
             named_count=self._named_count,
@@ -1136,12 +1135,20 @@ class TwitchBot(commands.Bot):
         ctx.extra = dict(extra or {})
         if key in ("watch_streak", "falkorie_streak"):
             ctx.streak = value
+            template = events.arabic_streams(template, value)
         label = key.replace("_", " ")
         if key == "donation":
             self._log_activity("event", f"donation {ctx.extra.get('amount', value)} {ctx.extra.get('currency', '')}".strip(), user)
         else:
             self._log_activity("event", f"{label} {value}" if value else label, user)
         template = events.at_user(template, user, login)          # 1.17.1: {user} tags the viewer (@name)
+        if key == "follow":     # 1.22.1: remember that the Follow reply thanked them: their first-time welcome then doesn't thank for the follow a second time
+            thanked = getattr(self, "_follow_thanked", None)
+            if thanked is None:
+                thanked = self._follow_thanked = {}
+            thanked[str(login or user).lower()] = time.time()
+            if len(thanked) > 500:
+                self._follow_thanked = {k: v for k, v in thanked.items() if time.time() - v < greetings.JUST_FOLLOWED}
         await self._send(await expand(template, ctx), why="event:" + key, user=user)
 
     def _notify_event(self, key, user, value, extra) -> None:
@@ -1311,8 +1318,23 @@ class TwitchBot(commands.Bot):
             "bits", bits, user or "viewer", login,
             {"bits": bits, "message": str(getattr(payload, "text", "") or ""), "total": self._add_total("bits", login, bits)},
             dedupe=str(getattr(payload, "id", "") or f"bits:{login}:{bits}"))
+        if servermode.allows("points"):
+            try:
+                await points.cheer(self, bits, login, user or login, str(getattr(payload, "text", "") or ""))   # 1.22.1: a Timeout paid with Bits
+            except Exception:
+                log.exception("Channel points: a Bits timeout failed")
 
     # ---------- greetings ----------
+
+    def _greet_sid(self) -> str:
+        """1.22.1: which stream the greetings, welcomes, follow anniversaries and Falkorie streaks remember people for.
+        It used to be Twitch's start time, which changes when the stream drops and comes back (even for a few seconds),
+        so everyone was greeted again. Now it is the stream messages' stream: a stream that comes back within Events >
+        Stream's "came back within" minutes is the same stream, also after the bot restarts."""
+        sid = self._stream_id()
+        if sid:
+            return "s:" + str(sid)
+        return self.live_since.isoformat() if self.live_since else ""
 
     def _maybe_greet(self, payload) -> None:
         """A person on the greetings list writes in chat while live: greet them once per stream, a few seconds later."""
@@ -1328,7 +1350,7 @@ class TwitchBot(commands.Bot):
                                                     (self.store.get("dev_greet") or {}).get("off") or ()))
         if not messages:
             return
-        state, text = greetings.claim(self.store.get("greeted"), self.live_since.isoformat(), login, messages)
+        state, text = greetings.claim(self.store.get("greeted"), self._greet_sid(), login, messages)
         if text is None:
             return
         self.store.save("greeted", state)   # kept on disk, so restarting the bot can't greet twice in one stream
@@ -1373,7 +1395,7 @@ class TwitchBot(commands.Bot):
         if cfg["skip_commands"] and clean_chat(payload.text).startswith("!"):
             return False
         salam = greetings.says_salam(clean_chat(payload.text))
-        state, _ = greetings.claim(self.store.get("greeted"), self.live_since.isoformat(), login, ["(welcome)"])
+        state, _ = greetings.claim(self.store.get("greeted"), self._greet_sid(), login, ["(welcome)"])
         self.store.save("greeted", state)                  # no Greetings-list greeting for them this stream
         task = asyncio.create_task(self._welcome_later(login, chatter, cfg, salam))
         self._greet_tasks.add(task)
@@ -1393,7 +1415,7 @@ class TwitchBot(commands.Bot):
         ev = (self.store.get("events") or {}).get("falkorie_streak") or {}
         if not ev.get("enabled", True):
             return True
-        session = self.live_since.isoformat() if (self.is_live and self.live_since) else "day:" + datetime.now().date().isoformat()
+        session = self._greet_sid() if (self.is_live and self.live_since) else "day:" + datetime.now().date().isoformat()
         data = self.store.get("falkorie_streak_seen") or {}
         users = list(data.get("users") or []) if data.get("session") == session else []
         if login in users:
@@ -1478,7 +1500,7 @@ class TwitchBot(commands.Bot):
         uid, login = str(getattr(chatter, "id", "") or ""), (getattr(chatter, "name", None) or "").lower()
         if not uid or uid == str(self.owner_id or "") or getattr(chatter, "broadcaster", False) or greetings.is_bot(login):
             return
-        stream = self.live_since.isoformat()
+        stream = self._greet_sid()
         seen = getattr(self, "_anniv_checked", None)
         if seen is None or seen[0] != stream:
             seen = self._anniv_checked = (stream, set())
@@ -1520,6 +1542,8 @@ class TwitchBot(commands.Bot):
         try:
             await asyncio.sleep(cfg["delay"])
             followed = await self._just_followed(chatter)
+            if followed and time.time() - getattr(self, "_follow_thanked", {}).get(login, 0) < greetings.JUST_FOLLOWED:
+                followed = False        # 1.22.1: the Follow reply already thanked them: only the hello now, no second "thanks for the follow"
             text = greetings.pick_welcome(cfg, getattr(self, "_last_welcome", ""), salam=salam, followed=followed)
             self._last_welcome = text
             if text:
@@ -1852,12 +1876,24 @@ class TwitchBot(commands.Bot):
         self._acct_cache[key] = (time.time() + 3600, uid, shown)
         return uid, shown
 
+    async def _wins_hit(self, wins: dict, other: str):
+        """1.22.1: the saved wins of the person typed after «!wins @» (the wins are saved by Twitch ID, with the DISPLAY name):
+        found by the display name (an Arabic one too) or, if there is none, by the Twitch name: «!wins @shouq» for «شوق»."""
+        key = other.casefold()
+        hit = next(((k, v) for k, v in wins.items() if isinstance(v, dict) and str(v.get("name", "")).casefold() == key), None)
+        if hit or not re.fullmatch(r"[A-Za-z0-9_]{1,25}", other):
+            return hit
+        uid, _ = await self._uid_of(other.lower())
+        v = wins.get(uid) if uid else None
+        return (uid, v) if isinstance(v, dict) else None
+
     @staticmethod
     def _who(user: str, level: int) -> str:
         """1.16.0: how a chat change is signed on the page: "sami (mod)", "fqpn_ (streamer)"."""
         return f"{user} ({'streamer' if level >= 4 else 'mod' if level >= 3 else 'chat'})"
 
     async def _chat_reset(self, payload, owner, cmd, rest, user, level) -> bool:
+        # 1.22.1: a viewer who isn't allowed to reset gets nothing ("!deaths reset" used to count one more death)
         """1.16.0 (owner): "!deaths reset" from a mod puts the command's counters back to 0. False = not a reset (the
         command answers as usual: a viewer typing it, the switch off, or a command with no counter)."""
         if str(rest or "").strip().casefold() != "reset":
@@ -1867,7 +1903,7 @@ class TwitchBot(commands.Bot):
             return False
         need = 4 if st.get("chat_reset_who") == "broadcaster" else 3
         if level < need:
-            return False
+            return counters_mod.has_counter(cmd)
         names = counters_mod.reset_from_chat(self.store, owner, cmd, self._who(user, level))
         if not names:
             return False
@@ -2255,7 +2291,7 @@ class TwitchBot(commands.Bot):
                 wins = self.store.get("game_wins") or {}
                 other = arg.strip().split()[0].lstrip("@").strip() if arg.strip() else ""
                 if other and other.casefold() != str(user).casefold():     # 1.14.0: !wins @name: someone else's wins
-                    hit = next(((k, v) for k, v in wins.items() if isinstance(v, dict) and str(v.get("name", "")).casefold() == other.casefold()), None)
+                    hit = await self._wins_hit(wins, other)       # 1.22.1: by display name or by Twitch name
                     if not hit or not minigames.wins_of(hit[1]):
                         await self._send(f"‏{other} ما عنده فوز بعد.", payload, why="game")
                     else:
@@ -2577,6 +2613,8 @@ class TwitchBot(commands.Bot):
                 except Exception:
                     log.exception("Chat box colors: reset failed")
                 try:
+                    if (self.store.get("points_remod") or {}).get("items") and hasattr(self, "_set_role"):
+                        self._tasks.append(asyncio.create_task(points.remod_due(self)))   # 1.22.1: mods timed out get mod back
                     gone = points.vip_tick(self.store, self.is_live, was_live)   # 1.21.0: VIP for the stream ends 30 min after it
                     if gone and hasattr(self, "_set_role"):
                         self._tasks.append(asyncio.create_task(points.take_back_vips(self, gone)))

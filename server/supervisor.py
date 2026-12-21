@@ -11,6 +11,13 @@ file never touches another's. A copy that stops is started again after 10 s, 30 
 after 10 minutes of running). Turned off or removed from the list: it's stopped (its folder is kept, never deleted).
 status.json says what runs, for the website. Nothing here talks to Twitch.
 
+1.22.1: when the website is limited to its list, the website says (with the sign-ins) which channels it keeps out; their
+bots are turned off ("blocked", folder kept) and turned back on if they're let in again.
+
+1.22.1 (developers): a streamer with "code": "test" in users.json runs from the test copy of the app
+(FQPN_TEST_APP, /opt/fqpn/test by default) instead of the real one, so a version can be tried on one channel before
+it's released. Everyone else keeps the real one. No test copy there = the real one. server/testcode.py sets it up.
+
 Step 2 (sign-in on the website): every 15 s the supervisor asks fqpnbot.com for new sign-ins (with FQPN_SERVER_KEY,
 which exists only in Cloudflare and in this server's settings, never in the app or the project). Each one: the login is
 saved in that streamer's own folder, they're added to users.json (or turned back on), and their bot (re)starts."""
@@ -36,6 +43,7 @@ TICK = 5
 ID_RE = re.compile(r"^\d{1,20}$")
 SITE = (os.environ.get("FQPN_SITE") or "https://fqpnbot.com").rstrip("/")
 PICKUP_EVERY = 15
+TEST_APP = Path(os.environ.get("FQPN_TEST_APP") or "/opt/fqpn/test")      # 1.22.1
 
 log = logging.getLogger("fqpn.supervisor")
 
@@ -68,7 +76,8 @@ def read_users(root: Path) -> dict:
         p = u.get("port")
         out[str(uid)] = {"login": re.sub(r"[^a-z0-9_]", "", str(u.get("login") or "").lower())[:25],
                          "on": u.get("on", True) is True, "gen": u.get("gen") if isinstance(u.get("gen"), int) else 0,
-                         "port": p if isinstance(p, int) and PORT_FIRST <= p <= PORT_LAST else None}
+                         "port": p if isinstance(p, int) and PORT_FIRST <= p <= PORT_LAST else None,
+                         "code": "test" if u.get("code") == "test" else ""}
     return out
 
 
@@ -114,9 +123,10 @@ class Bot:
         self.restarts = 0
         self.last_exit = None
         self.gen = 0
+        self.code = ""
 
     def view(self) -> dict:
-        return {"running": self.running(), "pid": getattr(self.proc, "pid", None), "port": self.port,
+        return {"running": self.running(), "pid": getattr(self.proc, "pid", None), "port": self.port, "code": self.code,
                 "started": int(self.started) if self.running() else None, "restarts": self.restarts,
                 "last_exit": self.last_exit, "next_try": int(self.next_try) if not self.running() and self.next_try else None}
 
@@ -140,15 +150,23 @@ def app_version() -> str:
 VERSION = app_version()
 
 
-async def spawn(uid: str, home: Path, port: int):
+def app_of(code: str = "") -> Path:
+    """1.22.1: which copy of the app a streamer runs: the test copy for "test" (if it's there), else the real one."""
+    return TEST_APP if code == "test" and (TEST_APP / "main.py").is_file() else APP
+
+
+async def spawn(uid: str, home: Path, port: int, code: str = ""):
     """Starts main.py for one streamer (server mode). Its output goes to <home>/server.log."""
+    app = app_of(code)
     home.mkdir(parents=True, exist_ok=True)
     out = home / "server.log"
     if out.exists() and out.stat().st_size > LOG_MAX:
         os.replace(out, home / "server.log.1")
     env = dict(os.environ, FQPN_SERVER="1", FQPN_HOME=str(home), FQPN_PORT=str(port), PYTHONUNBUFFERED="1", FQPN_VERSION=VERSION)
     with open(out, "ab") as f:
-        return await asyncio.create_subprocess_exec(sys.executable, str(APP / "main.py"), cwd=str(APP), env=env,
+        if app != APP:
+            f.write(f"\n--- started from the test copy ({app}) ---\n".encode())
+        return await asyncio.create_subprocess_exec(sys.executable, str(app / "main.py"), cwd=str(app), env=env,
                                                     stdin=asyncio.subprocess.DEVNULL, stdout=f, stderr=f,
                                                     start_new_session=True)
 
@@ -208,6 +226,7 @@ def take_login(root: Path, item: dict) -> str:
     if not isinstance(doc, dict) or not isinstance(doc.get("users"), dict):
         raise ValueError("users.json is broken: not changed")          # never replace a broken list with a new one
     u = doc["users"].get(uid) if isinstance(doc["users"].get(uid), dict) else {}
+    u.pop("blocked", None)
     u.update(login=login, on=True, gen=int(u.get("gen") or 0) + 1, signed_in=int(time.time()))
     doc["users"][uid] = u
     _write_json(path, doc)
@@ -221,7 +240,43 @@ def fetch_logins(key: str, site: str = SITE, timeout: float = 15) -> list:
                                  headers={"X-Server-Key": key, "Content-Type": "application/json", "User-Agent": "fqpn-server"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         doc = json.loads(r.read().decode("utf-8"))
-    return [x for x in (doc.get("logins") or []) if isinstance(x, dict)]
+    out = Logins(x for x in (doc.get("logins") or []) if isinstance(x, dict))
+    b = doc.get("blocked")
+    out.blocked = {str(x) for x in b if ID_RE.match(str(x))} if isinstance(b, list) else None    # (an older website sends none)
+    return out
+
+
+class Logins(list):
+    """The new sign-ins, and (1.22.1) .blocked: the channels the website's list keeps out (None = the website didn't say)."""
+    blocked = None
+
+
+def apply_blocked(root: Path, blocked) -> list:
+    """1.22.1: a channel the website's list keeps out is turned off ("blocked": its bot stops, its folder is kept). One that
+    was turned off only for that and is let in again is turned back on. Others turned off for any other reason stay off.
+    Returns what changed, for the log."""
+    path = root / "users.json"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    users = doc.get("users") if isinstance(doc, dict) else None
+    if not isinstance(users, dict):
+        return []
+    changed = []
+    for uid, u in users.items():
+        if not isinstance(u, dict):
+            continue
+        if uid in blocked and u.get("on", True) is not False:
+            u["on"], u["blocked"] = False, True
+            changed.append(f"stopped {u.get('login') or uid} (not on the website's list)")
+        elif uid not in blocked and u.get("blocked"):
+            u.pop("blocked", None)
+            u["on"] = True
+            changed.append(f"started {u.get('login') or uid} again (back on the website's list)")
+    if changed:
+        _write_json(path, doc)
+    return changed
 
 
 class Supervisor:
@@ -249,6 +304,13 @@ class Supervisor:
                 log.info("new sign-in: %s", uid or "(not usable)")
             except Exception:
                 log.exception("Could not save a sign-in")
+        blocked = getattr(items, "blocked", None)
+        if blocked is not None:
+            try:
+                for line in apply_blocked(self.root, blocked):
+                    log.info(line)
+            except Exception:
+                log.exception("Could not apply the website's list")
 
     async def tick(self) -> None:
         await self.pickup()
@@ -261,7 +323,8 @@ class Supervisor:
         want = set(want[:self.max_users])
         for uid in list(self.bots):                       # turned off / removed / moved to another port: stop it
             b = self.bots[uid]
-            if uid not in want or (b.running() and (b.port != self.users[uid]["port"] or b.gen != self.users[uid]["gen"])):
+            if uid not in want or (b.running() and (b.port != self.users[uid]["port"] or b.gen != self.users[uid]["gen"]
+                                                 or b.code != self.users[uid].get("code", ""))):
                 await self.stop(b.proc)
                 b.proc, b.fails, b.next_try = None, 0, 0.0      # a planned stop (new login / new port) isn't a crash
                 if uid not in want:
@@ -278,9 +341,12 @@ class Supervisor:
                 b.proc = None
                 log.warning("%s stopped (code %s) after %d s", uid, b.last_exit["code"], int(up))
             if b.proc is None and now >= b.next_try:
-                b.port, b.gen = self.users[uid]["port"], self.users[uid]["gen"]
+                b.port, b.gen, b.code = self.users[uid]["port"], self.users[uid]["gen"], self.users[uid].get("code", "")
                 try:
-                    b.proc = await self.spawn(uid, self.root / "users" / uid, b.port)
+                    if b.code:                                  # (tests swap spawn for one without "code")
+                        b.proc = await self.spawn(uid, self.root / "users" / uid, b.port, code=b.code)
+                    else:
+                        b.proc = await self.spawn(uid, self.root / "users" / uid, b.port)
                 except Exception:
                     log.exception("could not start %s", uid)
                     b.fails += 1
@@ -289,7 +355,7 @@ class Supervisor:
                 if b.started:
                     b.restarts += 1
                 b.started = now
-                log.info("started %s on port %d", uid, b.port)
+                log.info("started %s on port %d%s", uid, b.port, " (test copy)" if b.code else "")
         self.save_status()
 
     def save_status(self) -> None:

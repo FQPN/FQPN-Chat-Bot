@@ -1788,7 +1788,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                 except Exception:
                     pass
                 first = {"words": words, "won": True, "user": st.get("user") or st["winner"], "login": st["winner"],
-                         "streak": int(st.get("streak") or 0), "avatar": pic}
+                         "streak": int(st.get("streak") or 0), "avatar": pic,
+                         "sid": "%s|%s" % (sid, st["winner"])}       # 1.22.1: the overlay plays the big entrance once per stream
             elif sid:     # 1.18.0: the first minutes are over and nobody was first: «Who's first today?» leaves the stream
                 window = int(cmd.get("window_min", pinfirst.WINDOW_MIN) or 0)
                 since = getattr(bot, "live_since", None)
@@ -2045,6 +2046,10 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         if action == "connect":               # "Sign in with Nightbot": open fqpnbot.com/nightbot/start in the browser
             import webbrowser
             link = nightbot.start_signin()
+            if servermode.ON:
+                # 1.22.1: on the server there's no screen to open it on (the page waited 10 minutes for nothing):
+                # the page opens the link in a new tab of the person's own browser
+                return web.json_response({"ok": True, "link": link, "open": True})
             await asyncio.to_thread(webbrowser.open, link)
             return web.json_response({"ok": True, "link": link})
         if action == "check":
@@ -2409,6 +2414,36 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             return web.json_response({"error": "The website can't be reached right now."}, status=503)
         return web.json_response(body, status=code if code in (200, 400, 401, 403) else 502)
 
+    async def dev_webaccess(request):
+        """1.22.1 (developers only): who may sign in to the website version. GET = the list; POST {action: add | remove | limit}
+        changes it. The website does the real work (it checks the user ID itself and asks Twitch for the IDs of the names)."""
+        if str(state.get("account_id") or "") not in greetings.DEVELOPERS:
+            return web.json_response({"error": "Not available."}, status=403)
+        token = (auth.load_token() or {}).get("access_token") or ""
+        if request.method == "GET":
+            code, body, _ = await publiclist.http_send("GET", token, None, path="/api/dev/webaccess")
+        else:
+            try:
+                data = await request.json()
+                action = data["action"]
+                if action == "add":
+                    names = [str(x)[:80] for x in data["logins"] if isinstance(x, str)][:60]
+                    payload = {"action": "add", "logins": names}
+                elif action == "remove":
+                    payload = {"action": "remove", "user_id": str(data["user_id"])}
+                elif action == "limit" and isinstance(data["limited"], bool):
+                    payload = {"action": "limit", "limited": data["limited"]}
+                else:
+                    raise ValueError
+            except Exception:
+                return web.json_response({"error": "The request couldn't be read."}, status=400)
+            code, body, _ = await publiclist.http_send("POST", token, payload, path="/api/dev/webaccess")
+        if code == 0:
+            return web.json_response({"error": "The website can't be reached right now."}, status=503)
+        if code in (404, 405):
+            return web.json_response({"error": "The website doesn't have this yet: put the new worker.js on it first."}, status=501)
+        return web.json_response(body, status=code if code in (200, 400, 401, 403, 503) else 502)
+
     async def dev_ban(request):
         if str(state.get("account_id") or "") not in greetings.DEVELOPERS:
             return web.json_response({"error": "Not available."}, status=403)
@@ -2609,6 +2644,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_post("/api/update/nudge", update_nudge)
     app.router.add_get("/api/dev/users", dev_users)
     app.router.add_post("/api/dev/ban", dev_ban)
+    app.router.add_get("/api/dev/webaccess", dev_webaccess)            # 1.22.1
+    app.router.add_post("/api/dev/webaccess", dev_webaccess)
     app.router.add_post("/api/dev/greet", dev_greet)                   # 1.21.0
     app.router.add_post("/api/update/install", update_install)
     app.router.add_post("/api/notify/test", notify_test)

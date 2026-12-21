@@ -23,6 +23,8 @@ MAX_RESTARTS = 6          # automatic restarts within an hour; after that it onl
 HOUR = 3600
 NOTICE_EVERY = 600        # at most one pop-up every 10 minutes
 CALIBRATE = 4             # checks that never see the chat registration: this token cannot list it, so the check is not used
+RECHECK = 10              # 1.22.1: seconds before a failed check is checked again
+CHAT_SLACK = 5            # 1.22.1: chat this close before the drop was reported still counts
 ALIVE = 120               # chat heard this recently proves the connection works: never restart then
 MAX_PAGES = 20            # Twitch lists 100 registrations per page; old dropped ones from earlier connections can fill page 1
 SUBS_URL = "https://api.twitch.tv/helix/eventsub/subscriptions"
@@ -33,6 +35,7 @@ class Watchdog:
         self.state, self.store, self.restart = state, store, restart
         self.sleep, self.clock = sleep, clock
         self.bad = 0
+        self.bad_since = 0.0          # 1.22.1: when the current run of failed checks began
         self.grace_until = 0.0
         self.restarts: list = []
         self.last_notice = 0.0
@@ -161,13 +164,20 @@ class Watchdog:
             await self.sleep(15)
             self.bad = max(self.bad, BAD_LIMIT - 1)
         kind, detail = await self.probe(bot)
+        if kind != "bad":
+            self.bad_since = 0.0
+        elif not self.bad_since:
+            self.bad_since = self.clock()
+        heard = getattr(bot, "last_chat", 0)
         if kind in ("ok", "unknown"):
             self.bad = 0
             self.set("ok", warn=self.warning(bot))
         elif kind in ("offline", "login"):
             self.bad = 0
             self.set(kind, detail)
-        elif self.clock() - getattr(bot, "last_chat", 0) <= ALIVE:
+        elif self.clock() - heard <= ALIVE and heard >= self.bad_since - CHAT_SLACK:
+            # 1.22.1: only chat heard AFTER Twitch reported the drop proves the connection (chat from just before it doesn't:
+            # that made the bot wait about 2 minutes deaf after a failed Twitch reconnect)
             # Twitch's list says otherwise, but chat arrived moments ago: only a working connection delivers chat, so it is fine
             self.bad = 0
             self.set("ok", warn=self.warning(bot))
@@ -181,7 +191,7 @@ class Watchdog:
     def do_restart(self, detail: str, bot) -> None:
         now = self.clock()
         self.restarts = [t for t in self.restarts if now - t < HOUR]
-        self.bad = 0
+        self.bad, self.bad_since = 0, 0.0
         if len(self.restarts) >= MAX_RESTARTS:
             self.set("problem", detail)        # it keeps failing: stop thrashing and say so
             return
@@ -202,7 +212,7 @@ class Watchdog:
     async def run(self) -> None:
         last = self.clock()
         while True:
-            await self.sleep(CHECK_EVERY)
+            await self.sleep(RECHECK if self.bad else CHECK_EVERY)    # 1.22.1: a failed check is confirmed quickly
             now = self.clock()
             woke, last = (now - last) > CHECK_EVERY * 3, now      # a long gap between checks means the PC slept
             try:

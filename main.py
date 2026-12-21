@@ -14,6 +14,8 @@ from core.bot import TwitchBot
 from core.store import Store
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+from core import logsafe as _logsafe
+_logsafe.install()      # 1.22.1: the server runs main.py directly (not the launcher): its log hides login keys too
 log = logging.getLogger("twitchbot")
 
 

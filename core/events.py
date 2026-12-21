@@ -37,6 +37,19 @@ def pick_reply(events: dict, key: str, value):
 _USER = re.compile(r"(?<![@\w])(\{user\}|\$\(user\))", re.I)
 
 
+_STREAMS_AR = re.compile(r"\{streak\}\s*بث(?![\u0600-\u06FF])")
+
+
+def arabic_streams(template: str, n) -> str:
+    """1.22.1: «{streak} بث» in a streak reply gets the right Arabic form: بث، بثين، 3 بثوث … 10 بثوث، 11 بث."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return template
+    form = "بث" if n == 1 else "بثين" if n == 2 else f"{n} بثوث" if 3 <= n % 100 <= 10 else f"{n} بث"
+    return _STREAMS_AR.sub(lambda m: form, str(template or ""))
+
+
 def at_user(template: str, name, login: str = "") -> str:
     """1.17.1: in event replies {user} becomes @{user}, so the viewer is tagged (@fqpn_ instead of fqpn_).
     Not twice (a reply that already has @{user} stays as it is), and not for a name with a space in it (a donor's

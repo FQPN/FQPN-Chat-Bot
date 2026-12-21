@@ -261,8 +261,44 @@ def _math_eval(expr: str) -> str:
 
 # ---------- expansion ----------
 
-def follow_date(dt: datetime) -> str:
+_AR_MONTHS = ("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")
+
+
+def follow_date(dt: datetime, lang: str = "en") -> str:
+    if lang == "ar":                    # 1.22.1: «5 ديسمبر 2025» when the app is in Arabic
+        return _rtl(f"{dt.day} {_AR_MONTHS[dt.month - 1]} {dt.year}", "ar")
     return f"{dt:%B} {dt.day}, {dt.year}"
+
+
+# 1.22.1: the short notes variables answer with when there's nothing to show, in Arabic when the app is in Arabic
+_AR_NOTES = {"(unknown)": "(غير معروف)", "(no game set)": "(ما فيه لعبة)", "(no title set)": "(ما فيه عنوان)",
+             "(channel owner)": "(صاحب القناة)", "owns this channel": "صاحب القناة", "(not following)": "(ما يتابع)",
+             "(follow lookup failed)": "(ما قدرت أعرف المتابعة)", "(eval failed)": "(ما قدرت أحسبها)",
+             "(urlfetch failed)": "(ما قدرت أجيب الرابط)", "offline": "البث مو شغال"}
+
+
+def note(text: str, lang: str) -> str:
+    return _AR_NOTES.get(text, text) if lang == "ar" else text
+
+
+def uptime_text(seconds: float, lang: str = "en") -> str:
+    """$(uptime): '1h 17m' / «ساعة و17 دقيقة» (1.22.1: Arabic when the app is in Arabic)."""
+    seconds = int(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, sec = divmod(rem, 60)
+    if lang != "ar":
+        return f"{h}h {m}m" if h else f"{m}m {sec}s" if m else f"{sec}s"
+    parts = [(h, "hour"), (m, "minute")] if h else [(m, "minute"), (sec, "second")] if m else [(sec, "second")]
+    parts = [_unit(n, w, "ar") for n, w in parts if n] or [_unit(0, "second", "ar")]
+    return _rtl(" و".join(parts), "ar")
+
+
+def round_number(text: str) -> str:
+    """1.22.1 $(eval): a plain number with a long tail (10/3 = 3.3333333333333335) is shown with 2 decimals (3.33)."""
+    if re.fullmatch(r"-?\d+\.\d{3,}", text or ""):
+        r = f"{float(text):.2f}".rstrip("0").rstrip(".")
+        return "0" if r in ("-0", "") else r
+    return text
 
 
 def _add_months(dt: datetime, n: int) -> datetime:
@@ -325,6 +361,7 @@ class Context:
     query: str = ""
     channel: str = ""
     uptime: str = ""
+    uptime_seconds: float | None = None     # 1.22.1: for an Arabic $(uptime)
     viewers: int = 0        # how many people are watching right now (updated with every live check)
     count: Callable[[], int] = lambda: 0
     named_count: Callable[[str, bool], int] | None = None   # 1.14.0: $(count name) / $(getcount name), shared by commands
@@ -421,46 +458,56 @@ async def expand(template: str, ctx: Context) -> str:
         if key == "channel":
             return ctx.channel
         if key == "uptime":
-            return ctx.uptime
+            if ctx.uptime_seconds is not None:          # 1.22.1: Arabic when the app is in Arabic
+                return uptime_text(ctx.uptime_seconds, ctx.lang)
+            return note(ctx.uptime, ctx.lang)
         if key == "game" and ctx.game:
-            return await ctx.game()
+            return note(await ctx.game(), ctx.lang)
         if key == "title" and ctx.title:
-            return await ctx.title()
+            return note(await ctx.title(), ctx.lang)
         if key in ("follow", "followdate", "followage") and arg.strip():   # 1.14.0: about the name given, like $(followage $(touser))
             other = restore(arg.strip()).lstrip("@").strip()
             if other.lower() == str(ctx.channel or "").lower():
-                return "owns this channel" if key == "follow" else "(channel owner)"
+                return note("owns this channel" if key == "follow" else "(channel owner)", ctx.lang)
             if not ctx.followed_of or not other:
-                return "(unknown)"
+                return note("(unknown)", ctx.lang)
             try:
                 exists, when = await ctx.followed_of(other)
             except Exception:
                 log.exception("$(%s name) lookup failed", key)
-                return "(follow lookup failed)"
+                return note("(follow lookup failed)", ctx.lang)
             if not exists:
                 return "(no such account)" if ctx.lang != "ar" else "(لا يوجد حساب بهذا الاسم)"
             if when is None:
-                return f"isn't following {ctx.channel}" if key == "follow" else "(not following)"
+                if key == "follow":
+                    return f"ما يتابع {ctx.channel}" if ctx.lang == "ar" else f"isn't following {ctx.channel}"
+                return note("(not following)", ctx.lang)
             if key == "followdate":
-                return follow_date(when)
+                return follow_date(when, ctx.lang)
             if key == "followage":
                 return follow_age(when, lang=ctx.lang)
+            if ctx.lang == "ar":
+                return f"يتابع {ctx.channel} من {follow_date(when, 'ar')} (صار له {follow_age(when, lang='ar')})"
             return f"followed {ctx.channel} on {follow_date(when)} ({follow_age(when)} ago)"
         if key in ("follow", "followdate", "followage"):
             if ctx.is_owner:
-                return "owns this channel" if key == "follow" else "(channel owner)"
+                return note("owns this channel" if key == "follow" else "(channel owner)", ctx.lang)
             if not ctx.followed_at:
-                return "(unknown)"
+                return note("(unknown)", ctx.lang)
             try:
                 when = await ctx.followed_at()
             except Exception:
-                return "(follow lookup failed)"
+                return note("(follow lookup failed)", ctx.lang)
             if when is None:
-                return f"isn't following {ctx.channel}" if key == "follow" else "(not following)"
+                if key == "follow":
+                    return f"ما يتابع {ctx.channel}" if ctx.lang == "ar" else f"isn't following {ctx.channel}"
+                return note("(not following)", ctx.lang)
             if key == "followdate":
-                return follow_date(when)
+                return follow_date(when, ctx.lang)
             if key == "followage":
                 return follow_age(when, lang=ctx.lang)
+            if ctx.lang == "ar":
+                return f"يتابع {ctx.channel} من {follow_date(when, 'ar')} (صار له {follow_age(when, lang='ar')})"
             return f"followed {ctx.channel} on {follow_date(when)} ({follow_age(when)} ago)"
         if key == "accountage":
             other = arg.strip().lstrip("@") or (ctx.args[0].lstrip("@") if ctx.args else "")
@@ -502,7 +549,7 @@ async def expand(template: str, ctx: Context) -> str:
                 n = await ctx.followers() if ctx.followers else None
             except Exception:
                 n = None
-            return "(unknown)" if n is None else str(n)
+            return note("(unknown)", ctx.lang) if n is None else str(n)
         if key in ("firststreak", "firststreakpeak") and arg.strip():    # 1.14.0: someone else's streak
             other = restore(arg.strip()).lstrip("@").strip().lower()
             return str(ctx.first_of(other, key == "firststreakpeak") if ctx.first_of and other else 0)
@@ -527,21 +574,21 @@ async def expand(template: str, ctx: Context) -> str:
             return str(ctx.extra[key])
         if key == "eval":
             try:
-                return safe_eval(restore(arg))
+                return round_number(safe_eval(restore(arg)))
             except EvalError as e:
                 log.warning("$(eval) failed for %r: %s", restore(arg), e)
-                return "(eval failed)"
+                return note("(eval failed)", ctx.lang)
         if key == "urlfetch":
             address = restore_url(arg)
             try:
                 return await ctx.fetch(address)
             except (FetchError, aiohttp.ClientError, OSError, asyncio.TimeoutError, ValueError) as e:
                 log.warning("$(urlfetch) failed for %s: %r", address, e)   # shown in the terminal so the cause can be found
-                return "(urlfetch failed)"
+                return note("(urlfetch failed)", ctx.lang)
             except Exception:
                 # anything unexpected must never stop the command from answering
                 log.exception("$(urlfetch) crashed for %s", address)
-                return "(urlfetch failed)"
+                return note("(urlfetch failed)", ctx.lang)
         return original  # unknown variable: leave it as typed
 
     s = template

@@ -51,6 +51,8 @@ def install(fmt: str = "%(asctime)s %(levelname)s %(message)s") -> None:
     """Every log handler hides login keys from now on (bot.log and the console), and skips the noise."""
     quiet = Quiet()
     for h in logging.getLogger().handlers:
+        if isinstance(h.formatter, SafeFormatter):
+            continue                    # 1.22.1: already done (main.py and the launcher both call this)
         h.setFormatter(SafeFormatter(fmt))
         h.addFilter(quiet)
 

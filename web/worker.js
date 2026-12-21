@@ -16,6 +16,7 @@
 //   PUT    /api/seen            "this channel uses the app, version X" (once a day from every app; same login check)
 //   GET    /api/dev/users       the users list, ONLY for the app's developers (their Twitch login, checked by user ID)
 //   PUT    /api/dev/ban         ban / unban a channel from using the app (developers only)
+//   GET/POST /api/dev/webaccess 1.22.1: who may sign in to the website version (developers only): the list, add by channel name (the ID is saved), remove, limit on/off
 //
 // The Twitch token is only used to ask Twitch whose channel it is. It is never stored or logged.
 
@@ -154,6 +155,11 @@ async function handle(req, env) {
   if (path === "/api/dev/ban") {
     if (req.method !== "PUT") return json({ error: "Method not allowed." }, 405, { Allow: "PUT" });
     return devBan(req, env);
+  }
+  if (path === "/api/dev/webaccess") {            // 1.22.1: who may sign in to the website version
+    if (req.method === "GET") return devWebAccess(req, env);
+    if (req.method === "POST") return devWebAccessPost(req, env);
+    return json({ error: "Method not allowed." }, 405, { Allow: "GET, POST" });
   }
   if (path.startsWith("/api/editor/")) {          // 1.13.0: the editor link
     return ["/api/editor/link", "/api/editor/page", "/api/editor/data", "/api/editor/changes", "/api/editor/ack"].includes(path) ? editorOwner(req, env, url) : editorGuest(req, env, url);
@@ -1095,6 +1101,84 @@ async function liveNow(who, ids) {
     return null;
   }
   return out;
+}
+
+// ----- 1.22.1: who may sign in to the website version (developers' Users page)
+// The website is invite-only (the switch is on until a developer turns it off). Allowed: the developers and the channels on the list,
+// nobody else (also not someone who used the website before: they're signed out, and the server stops their bot, keeping their data).
+// A channel is added by its NAME: Twitch tells us its ID and the ID is what is saved, so a rename never locks anyone out.
+const WEB_ALLOW_MAX = 1000;
+async function webLimited(db) {
+  const r = await db.prepare("SELECT v FROM web_cfg WHERE k = 'limited'").first().catch(() => null);
+  return !r || r.v !== "0";
+}
+async function webAllowed(db, uid) {
+  if (DEVELOPERS.has(uid)) return true;
+  if (!(await webLimited(db))) return true;
+  return !!(await db.prepare("SELECT 1 FROM web_allow WHERE user_id = ?").bind(uid).first().catch(() => null));
+}
+
+async function devWebAccess(req, env) {
+  const d = await devWho(req, env);
+  if (d.res) return d.res;
+  await webTables(env.DB);
+  const list = (await env.DB.prepare("SELECT a.user_id, a.login, a.display, a.added, a.by, (u.user_id IS NOT NULL) AS signed_in FROM web_allow a " +
+                                     "LEFT JOIN web_users u ON u.user_id = a.user_id ORDER BY a.added DESC").all()).results || [];
+  const existing = (await env.DB.prepare("SELECT COUNT(*) AS n FROM web_users").first()) || { n: 0 };
+  const outside = ((await env.DB.prepare("SELECT u.user_id, u.login FROM web_users u LEFT JOIN web_allow a ON a.user_id = u.user_id WHERE a.user_id IS NULL ORDER BY u.last DESC").all()).results || [])
+    .filter((r) => !DEVELOPERS.has(String(r.user_id)));          // used the website but aren't on the list: they can't use it while the list is on
+  return json({ limited: await webLimited(env.DB), existing: Number(existing.n) || 0, outside, list: list.map((r) => ({ ...r, signed_in: !!r.signed_in })) });
+}
+
+async function devWebAccessPost(req, env) {
+  const d = await devWho(req, env);
+  if (d.res) return d.res;
+  let body;
+  try { body = JSON.parse(await req.text()); } catch { return json({ error: "The request couldn't be read." }, 400); }
+  if (!body || typeof body !== "object") return json({ error: "The request couldn't be read." }, 400);
+  await webTables(env.DB);
+  const now = Math.floor(Date.now() / 1000);
+  if (body.action === "limit") {
+    if (typeof body.limited !== "boolean") return json({ error: "The request couldn't be read." }, 400);
+    await env.DB.prepare("INSERT INTO web_cfg (k, v) VALUES ('limited', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(body.limited ? "1" : "0").run();
+    return json({ ok: true, limited: body.limited });
+  }
+  if (body.action === "remove") {
+    const uid = String(body.user_id || "");
+    if (!/^\d{1,20}$/.test(uid)) return json({ error: "The request couldn't be read." }, 400);
+    await env.DB.prepare("DELETE FROM web_allow WHERE user_id = ?").bind(uid).run();
+    return json({ ok: true });
+  }
+  if (body.action === "add") {
+    const names = [], invalid = [];
+    for (const raw of (Array.isArray(body.logins) ? body.logins : []).slice(0, 60)) {
+      const t = String(raw || "").trim().replace(/^(?:https?:\/\/)?(?:www\.)?twitch\.tv\//i, "").replace(/[\/?#].*$/, "");
+      const c = cleanLogin(t);
+      if (c) { if (!names.includes(c)) names.push(c); } else if (t) invalid.push(t.slice(0, 40));
+    }
+    if (!names.length) return json({ error: "Write at least one Twitch channel name (letters, numbers and _).", invalid }, 400);
+    const n = Number(((await env.DB.prepare("SELECT COUNT(*) AS n FROM web_allow").first()) || {}).n) || 0;
+    if (n + names.length > WEB_ALLOW_MAX) return json({ error: "The list is full." }, 400);
+    let users;
+    try {
+      const q = names.map((l) => "login=" + encodeURIComponent(l)).join("&");
+      const r = await fetch("https://api.twitch.tv/helix/users?" + q, { headers: { Authorization: "Bearer " + d.who.token, "Client-Id": d.who.clientId } });
+      if (!r.ok) return json({ error: "Twitch can't be reached right now." }, 503);
+      users = (await r.json()).data || [];
+    } catch { return json({ error: "Twitch can't be reached right now." }, 503); }
+    const found = new Set(), added = [];
+    for (const u of users) {
+      const uid = String((u && u.id) || ""), login = cleanLogin(u && u.login);
+      if (!/^\d{1,20}$/.test(uid) || !login) continue;
+      found.add(login);
+      const display = String(u.display_name || login).slice(0, 60);
+      await env.DB.prepare("INSERT INTO web_allow (user_id, login, display, added, by) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET login = excluded.login, display = excluded.display")
+        .bind(uid, login, display, now, d.who.login).run();
+      added.push({ user_id: uid, login, display });
+    }
+    return json({ ok: true, added, missing: names.filter((x) => !found.has(x)), invalid });
+  }
+  return json({ error: "The request couldn't be read." }, 400);
 }
 
 async function devBan(req, env) {
@@ -2131,6 +2215,8 @@ async function webTables(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS web_sessions (id_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, login TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL)"),
     db.prepare("CREATE TABLE IF NOT EXISTS web_handoff (user_id TEXT PRIMARY KEY, login TEXT NOT NULL, token TEXT NOT NULL, at INTEGER NOT NULL)"),
     db.prepare("CREATE TABLE IF NOT EXISTS web_users (user_id TEXT PRIMARY KEY, login TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS web_allow (user_id TEXT PRIMARY KEY, login TEXT NOT NULL, display TEXT, added INTEGER NOT NULL, by TEXT)"),     // 1.22.1: channels the developers let in
+    db.prepare("CREATE TABLE IF NOT EXISTS web_cfg (k TEXT PRIMARY KEY, v TEXT NOT NULL)"),
   ]);
 }
 
@@ -2178,12 +2264,22 @@ async function web(req, env, url) {
     const rows = (await env.DB.prepare("SELECT user_id, login, token, at FROM web_handoff WHERE at > ? LIMIT 50").bind(now - 3600).all()).results || [];
     if (rows.length) await env.DB.batch(rows.map((r) => env.DB.prepare("DELETE FROM web_handoff WHERE user_id = ? AND at = ?").bind(r.user_id, r.at)));
     await env.DB.prepare("DELETE FROM web_handoff WHERE at <= ?").bind(now - 3600).run();
-    return json({ logins: rows.map((r) => ({ user_id: r.user_id, login: r.login, token: JSON.parse(r.token), at: r.at })) });
+    // 1.22.1: with the list on, the channels that used the website but aren't on it: the server stops their bots (their data stays)
+    let blocked = [];
+    if (await webLimited(env.DB)) {
+      blocked = ((await env.DB.prepare("SELECT u.user_id FROM web_users u LEFT JOIN web_allow a ON a.user_id = u.user_id WHERE a.user_id IS NULL").all()).results || [])
+        .map((r) => String(r.user_id)).filter((id) => !DEVELOPERS.has(id));
+    }
+    return json({ logins: rows.map((r) => ({ user_id: r.user_id, login: r.login, token: JSON.parse(r.token), at: r.at })), blocked });
   }
   if (!webMode(env)) return json({ error: "Not found." }, 404);
   await webTables(env.DB);
   if (path === "/api/web/me") {
-    const who = await webWho(req, env);
+    let who = await webWho(req, env);
+    if (who && !(await webAllowed(env.DB, String(who.user_id)))) {        // 1.22.1: not on the list (any more): signed out
+      await env.DB.prepare("DELETE FROM web_sessions WHERE user_id = ?").bind(String(who.user_id)).run();
+      who = null;
+    }
     return who ? json({ user_id: who.user_id, login: who.login }) : json({ error: "signed out" }, 401);
   }
   if (req.method !== "POST") return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
@@ -2225,6 +2321,7 @@ async function web(req, env, url) {
     const uid = String(who.user_id), login = cleanLogin(who.login);
     const banned = await env.DB.prepare("SELECT 1 FROM bans WHERE user_id = ?").bind(uid).first().catch(() => null);
     if (banned) return json({ state: "denied" });
+    if (!(await webAllowed(env.DB, uid))) return json({ state: "limited" });          // 1.22.1: the website is invite-only: this channel is not on the list
     const token = { access_token: tok.access_token, refresh_token: tok.refresh_token || "", expires_at: now + (+tok.expires_in || 0),
       scopes: Array.isArray(tok.scope) ? tok.scope : String(tok.scope || "").split(" ").filter(Boolean), login, user_id: uid };
     const sid = randHex(32);
@@ -2252,6 +2349,10 @@ async function webDash(req, env, url) {
   const who = await (async () => { await webTables(env.DB); return webWho(req, env); })();
   const api = url.pathname.startsWith("/dashboard/b/");
   if (!who) return api ? json({ error: "signed out" }, 401) : new Response(null, { status: 302, headers: { Location: "/", "Cache-Control": "no-store" } });
+  if (!(await webAllowed(env.DB, String(who.user_id)))) {          // 1.22.1: not on the list (any more): signed out, no way in
+    await env.DB.prepare("DELETE FROM web_sessions WHERE user_id = ?").bind(String(who.user_id)).run();
+    return api ? json({ error: "limited" }, 403) : new Response(null, { status: 302, headers: { Location: "/", "Cache-Control": "no-store" } });
+  }
   const gw = String(env.GATEWAY_URL || "").replace(/\/+$/, "");
   const ready = /^https:\/\//.test(gw) && env.SERVER_KEY && String(env.SERVER_KEY).length >= 32;
   const soon = () => page(webDashBody(), "Dashboard · FQPN's Chat Bot", 200, 0, null, CLIENT + WEB_JS, "connect-src 'self'; ");
@@ -2302,7 +2403,7 @@ const WEB_TEXT = {
     w_and: "and", w_priv: "Privacy policy", w_alt: "Prefer the app?", w_dl: "Download for Windows",
     w_wait: "Press Authorize on the Twitch tab that just opened.", w_code: "Your code:", w_again: "Open Twitch again",
     w_waiting: "Waiting for Twitch…", w_err: "Twitch didn't answer. Try again.", w_expired: "That took too long. Try again.",
-    w_denied: "Sign-in was cancelled.", w_out: "Sign out", w_close: "Close", wd_t: "Your web dashboard", wd_who: "Signed in as {n}",
+    w_denied: "Sign-in was cancelled.", w_limited: "The website version is invite-only for now. You can keep using the app, or ask to be added.", w_out: "Sign out", w_close: "Close", wd_t: "Your web dashboard", wd_who: "Signed in as {n}",
     wd_soon: "Your bot is being set up on the server. The full dashboard opens here soon.", wd_home: "Home" },
   ar: { w_in: "تسجيل الدخول", w_dash: "لوحة التحكم", w_web: "استخدمه من المتصفح", w_beta: "تجريبي", w_note_b: "بدون تحميل:",
     w_note: "سجّل دخولك بتويتش والبوت يشتغل من fqpnbot.com على مدار الساعة.", w_t: "سجّل دخولك في FQPN's Chat Bot",
@@ -2313,7 +2414,7 @@ const WEB_TEXT = {
     w_and: "و", w_priv: "سياسة الخصوصية", w_alt: "تفضّل التطبيق؟", w_dl: "حمّله للويندوز",
     w_wait: "اضغط Authorize في صفحة تويتش اللي انفتحت.", w_code: "الكود حقك:", w_again: "افتح تويتش مرة ثانية",
     w_waiting: "ننتظر تويتش…", w_err: "تويتش ما رد. جرّب مرة ثانية.", w_expired: "طوّلت شوي. جرّب مرة ثانية.",
-    w_denied: "تم إلغاء تسجيل الدخول.", w_out: "تسجيل الخروج", w_close: "إغلاق", wd_t: "لوحة التحكم على الويب", wd_who: "مسجّل دخول باسم {n}",
+    w_denied: "تم إلغاء تسجيل الدخول.", w_limited: "نسخة الموقع بالدعوة فقط حالياً. تقدر تكمل مع التطبيق، أو اطلب إضافتك.", w_out: "تسجيل الخروج", w_close: "إغلاق", wd_t: "لوحة التحكم على الويب", wd_who: "مسجّل دخول باسم {n}",
     wd_soon: "البوت حقك يتجهز على السيرفر. لوحة التحكم الكاملة بتفتح هنا قريب.", wd_home: "الرئيسية" },
 };
 
@@ -2390,7 +2491,7 @@ me().then(function(m){ME=m;
     if(S!==s)return;
     if(d.state==="done"){location.href="/dashboard";return}
     if(d.state==="pending"){timer=setTimeout(poll,(s.every||5)*1000);return}
-    $("wwait").hidden=true;err(d.state==="denied"?"w_denied":"w_expired");prep()}
+    $("wwait").hidden=true;err(d.state==="denied"?"w_denied":d.state==="limited"?"w_limited":"w_expired");prep()}
   $("wsign").addEventListener("click",open);$("wweb").addEventListener("click",open);$("wx").addEventListener("click",close);
   ov.addEventListener("click",function(e){if(e.target===ov)close()});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!ov.hidden)close()});
   go.addEventListener("click",function(e){if(!S){e.preventDefault();if(!gen||go.getAttribute("aria-disabled")==="true")prep();return}

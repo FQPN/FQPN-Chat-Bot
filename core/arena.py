@@ -48,6 +48,7 @@ HELP_WAIT = 30                  # seconds between two command lists in chat (for
 # 1.20.0: what one bite of pizza gives (weights). ULTRA KILL is its own 1 in ULTRA_ODDS roll on top: it knocks out everyone else.
 BUFFS = (("speed", 30), ("jump", 25), ("rage", 25), ("armor", 20))   # jump: a hit has JUMP_ODDS to be jumped over
 ULTRA_ODDS = 1000
+ARMOR_SECONDS = 13.3        # 1.22.1: how long !protect armor stands (the overlay: 12 s + 1.3 s of putting it on)
 RAGE_SECS = 12                  # Rage: no wait between attacks for this long
 CMD_MAX = 25
 NEED = {"everyone": 0, "sub": 1, "vip": 2, "mod": 3}      # the bot's levels: 1 subscriber, 2 VIP, 3 moderator, 4 streamer
@@ -128,6 +129,7 @@ class Arena:
         self.help_at = 0.0          # 1.20.0: when the command list was last said in chat
         self.rand = random.random
         self.polled = 0.0           # 1.21.0: when the Arena overlay (OBS, not the app's preview) last asked for news
+        self.armored = {}           # 1.22.1: login -> until when their !protect armor stands (a nuke can't knock them out)
 
     def _add(self, kind: str, login: str = "", name: str = "", color: str = "", buff: str = "") -> None:
         ev = {"id": self.next_id, "t": kind, "u": login, "n": name, "c": color}
@@ -208,6 +210,10 @@ class Arena:
             if kind == "spawn":
                 self.inplay[login] = name or login
                 self._trim(now)
+            elif kind == "protect":
+                self.armored[login] = now + ARMOR_SECONDS
+                if len(self.armored) > 1000:
+                    self.armored = {u: t for u, t in self.armored.items() if t > now}
             buff = self._buff(login, now) if kind == "eat" else ""
             self._add(kind, login, name or login, color or "", buff)
         return True
@@ -263,10 +269,10 @@ class Arena:
 
     OBJECTS = ("meteor", "anvil", "piano", "safe", "cow", "melon")     # 1.21.0: Something falls: one of these
 
-    def reward(self, kind: str, login: str = "", name: str = "") -> None:
+    def reward(self, kind: str, login: str = "", name: str = "", now=None) -> None:
         """1.21.0 (Channel points): "fall" drops a random object at a random spot; "nuke" knocks out the whole Arena.
         The overlay decides who is under it (it alone knows where everyone stands). After a nuke the field is empty:
-        everyone can !spawn again."""
+        everyone can !spawn again (except anyone wearing !protect armor: it stops the nuke and the falling objects)."""
         with self.lock:
             if kind == "fall":
                 last = next((e.get("o") for e in reversed(self.events) if e.get("t") == "fall"), "")
@@ -276,7 +282,10 @@ class Arena:
                 self.events[-1]["o"] = ev_obj
                 self.events[-1]["x"] = round(0.08 + 0.84 * self.rand(), 3)       # where along the walking line
             elif kind == "nuke":
+                now = time.time() if now is None else now          # 1.22.1: whoever wears armor right now is not knocked out: they stay on the field
+                keep = {u: n for u, n in self.inplay.items() if now < self.armored.get(u, 0)}
                 self.inplay.clear()
+                self.inplay.update(keep)
                 self._add("nuke", login, name or login)
 
     def overlay_open(self, now=None) -> bool:
