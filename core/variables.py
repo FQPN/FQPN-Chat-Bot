@@ -388,6 +388,7 @@ class Context:
     playing: Callable[[], dict | None] | None = None              # 1.20.0: Game Radar, the game open on the PC ($(gameinfo))
     last_game: Callable | None = None                             # 1.21.0: $(lastgame) (every=False, lang)
     chatters: Callable[[], int] | None = None                     # 1.22.2: $(chatters): people who chatted in the last 10 minutes
+    stream_messages: Callable[[], int] | None = None              # 1.22.3: $(streammessages): chat messages this stream
     category_time: Callable[[], float | None] | None = None       # 1.22.2: $(categorytime): seconds in the current game
 
     @property
@@ -529,6 +530,8 @@ async def expand(template: str, ctx: Context) -> str:
             return gameradar.info_text(g, ctx.lang) if key == "gameinfo" else gameradar.name_text(g, ctx.lang)
         if key == "chatters":                       # 1.22.2
             return f"{int(ctx.chatters() if ctx.chatters else 0):,}"
+        if key == "streammessages":                 # 1.22.3: this stream (offline: the last one)
+            return f"{int(ctx.stream_messages() if ctx.stream_messages else 0):,}"
         if key == "categorytime":                   # 1.22.2: since the switch to this game this stream
             secs = ctx.category_time() if ctx.category_time else None
             if secs is None:

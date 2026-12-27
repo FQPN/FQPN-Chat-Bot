@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.22.3
+- **New variable: $(streammessages)**: how many messages everyone wrote in chat this stream (the same number as Dashboard > Stream stats). Offline, it's the last stream's number; a short drop keeps counting. Also on the website's Variables page.
+
 ## 1.22.2
 - **Points games: Hunt («صيد») and Bomb («قنبلة»).** A new group at the bottom of the Mini games page, both off until you switch them on. «صيد؟» catches a random person from the stream (also silent viewers): a normal catch, a rare one (a VIP or mod), yourself, or an impostor who hunts you back; the last two give the hunter a timeout (never mods or the streamer). «قنبلة؟» gives a bomb with four wires and 15 seconds to cut the right one; it never gives a timeout. Each game has its own points (saved by Twitch ID, never below 0), its own top list (!صيد, !قنبلة), settings, replies and reset, and none of it touches the mini games: not the random game, the rounds, the wins, or the leaderboards. They can be played while a mini game is running, and a wire's colour never counts as a mini game answer. Points and settings are in backups; the points sync like the game wins, and only the app answers when both the app and the website bot are open. Hunt catches everyone once before it catches someone again (a lone VIP or mod can come back sooner, after at least three other catches).
 - **Fixed: Sync on a new install.** A fresh install's empty leaderboards could replace the ones saved on the website. Now an empty leaderboard that never synced takes the website's instead.

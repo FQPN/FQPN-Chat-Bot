@@ -342,6 +342,16 @@ class TwitchBot(commands.Bot):
             return None, None
         return self._stream_id() or self.live_since.isoformat(), self.live_since.timestamp()
 
+    def _stream_messages(self) -> int:
+        """1.22.3 $(streammessages): everyone's chat messages this stream (the same number as Dashboard > Stream stats);
+        offline, the last stream's."""
+        st = getattr(self, "stats", None)
+        b = ((st.data if st is not None else self.store.get("chat_stats")) or {}).get("stream") or {}
+        sid, _ = self._stats_stream()
+        if st is not None and sid and b.get("id") != sid:
+            return 0                                    # a new stream nobody has written in yet
+        return int(b.get("msgs") or 0)
+
     def _count_chat(self, payload) -> bool:
         """1.14.0: one chat message for the stats: who, and which Twitch emotes (id, name, animated).
         Returns True when it is the person's first message ever."""
@@ -909,6 +919,7 @@ class TwitchBot(commands.Bot):
             playing=gameradar.RADAR.current,
             last_game=lambda every=False, lang="en": streamgames.text(self.store, self.is_live, lang, every),
             chatters=lambda: sum(1 for v in list(self._chatters.values()) if time.time() - v[0] <= 600),   # 1.22.2
+            stream_messages=self._stream_messages,                                                       # 1.22.3
             category_time=lambda: streamgames.category_seconds(self.store, self.is_live),                 # 1.22.2
         )
 
