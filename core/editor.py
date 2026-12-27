@@ -26,8 +26,8 @@ RESEND = 600                          # 1.20.0: an unchanged copy is sent again 
 # 1.13.0: the editor uses the app's OWN pages. These tools can be changed through the link; the rest of the app is not there
 # (login, bot accounts, donations, app settings, support, users). Logs are shown, read-only. From "settings" only the
 # built-in commands' on/off can change.
-EDITABLE = ("commands", "timers", "greetings", "events", "blocklist", "moderation", "games")
-SHOWN = EDITABLE + ("settings", "stream", "game_wins")
+EDITABLE = ("commands", "timers", "greetings", "events", "blocklist", "moderation", "games", "points_games")
+SHOWN = EDITABLE + ("settings", "stream", "game_wins", "hunt_points", "bomb_points")
 SETTINGS_KEYS = ("disabled_builtins",)
 WINS_MAX = 500                       # (the leaderboard copy: the best 500)
 PAGE = None                          # the app's page file (set below)
@@ -70,6 +70,11 @@ def digest(data) -> str:
 
 def section_copy(store, name):
     data = store.get(name)
+    if name == "points_games":              # 1.22.2: every setting filled in
+        from . import pointsgames
+        return pointsgames.cfg_of(store)
+    if name in ("hunt_points", "bomb_points") and isinstance(data, dict) and len(data) > WINS_MAX:
+        data = dict(sorted(data.items(), key=lambda kv: -int((kv[1] or {}).get("pts", 0) if isinstance(kv[1], dict) else 0))[:WINS_MAX])
     if name == "settings":
         data = {k: (data or {}).get(k) for k in SETTINGS_KEYS + ("public_list", "only_when_live")}
     if name == "game_wins" and isinstance(data, dict) and len(data) > WINS_MAX:
@@ -194,7 +199,7 @@ def apply(store, change: dict):
         return False, "Unknown change."
     try:
         clean = dashboard.validate("commands", commands)
-        clash = dashboard.game_command_clash(store.get("games"), clean)
+        clash = dashboard.game_command_clash(store.get("games"), clean, section_copy(store, "points_games"))
         if clash:
             return False, clash
         store.save("commands", clean, by=_by(change))
@@ -233,8 +238,9 @@ def apply_put(store, change: dict):
         data = dict(data, timed=(store.get("blocklist") or {}).get("timed") or [])    # 1.15.0: an older page never wipes timed blocks
     try:
         clean = dashboard.validate(section, data)
-        if section in ("commands", "games"):
-            clash = dashboard.game_command_clash(clean if section == "games" else store.get("games"), clean if section == "commands" else store.get("commands"))
+        if section in ("commands", "games", "points_games"):
+            clash = dashboard.game_command_clash(clean if section == "games" else store.get("games"), clean if section == "commands" else store.get("commands"),
+                                                 clean if section == "points_games" else section_copy(store, "points_games"))
             if clash:
                 return False, clash
         store.save(section, clean, **({"by": _by(change)} if section == "commands" else {}))

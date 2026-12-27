@@ -387,6 +387,8 @@ class Context:
     viewer_stat: Callable[[str | None, str], int] | None = None   # 1.18.0: $(watchtime) / $(messages) (login None = the viewer)
     playing: Callable[[], dict | None] | None = None              # 1.20.0: Game Radar, the game open on the PC ($(gameinfo))
     last_game: Callable | None = None                             # 1.21.0: $(lastgame) (every=False, lang)
+    chatters: Callable[[], int] | None = None                     # 1.22.2: $(chatters): people who chatted in the last 10 minutes
+    category_time: Callable[[], float | None] | None = None       # 1.22.2: $(categorytime): seconds in the current game
 
     @property
     def args(self) -> list[str]:
@@ -525,6 +527,13 @@ async def expand(template: str, ctx: Context) -> str:
             from . import gameradar
             g = ctx.playing() if ctx.playing else None
             return gameradar.info_text(g, ctx.lang) if key == "gameinfo" else gameradar.name_text(g, ctx.lang)
+        if key == "chatters":                       # 1.22.2
+            return f"{int(ctx.chatters() if ctx.chatters else 0):,}"
+        if key == "categorytime":                   # 1.22.2: since the switch to this game this stream
+            secs = ctx.category_time() if ctx.category_time else None
+            if secs is None:
+                return "(مو لايف)" if ctx.lang == "ar" else "(not live)"
+            return uptime_text(secs, ctx.lang)
         if key == "lastgame":                       # 1.21.0: the game played the longest last stream ("all": every game)
             if not ctx.last_game:
                 return "(ما فيه بث سابق محفوظ)" if ctx.lang == "ar" else "(no earlier stream saved yet)"

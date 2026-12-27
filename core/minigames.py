@@ -13,6 +13,21 @@ import time
 
 from .moderation import _TASHKEEL
 
+SERIES_MAX = 10          # 1.22.2: «حروف؟ 10»: at most 10 rounds in a row
+SERIES_GAP_MAX = 60
+
+
+def series_count(arg: str) -> int:
+    """1.22.2: the number after a game's command («حروف؟ 10», Arabic digits too): 1 to SERIES_MAX, 1 if none."""
+    w = str(arg or "").strip().split()
+    if not w:
+        return 1
+    t = w[0].translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+    if not t.isdigit():
+        return 1
+    return max(1, min(SERIES_MAX, int(t)))
+
+
 GAME_KEYS = ("letters", "scramble", "emoji", "reverse", "math", "ladder", "trivia", "riddle", "translate", "opposite", "oddone", "capitals")   # 1.21.0: + «عواصم»      # 1.14.0: + «ايموجي», «عكس», «احسب»; 1.15.0: + «لغز», «ترجم», «ضد»
 GAME_NAMES = {"letters": "حروف", "scramble": "رتب", "emoji": "ايموجي", "reverse": "عكس", "math": "احسب", "ladder": "سلم", "trivia": "سؤال", "riddle": "لغز", "translate": "ترجم", "opposite": "ضد", "oddone": "الدخيل", "capitals": "عواصم"}      # chat (!الأوائل حروف) and the leaderboard tabs
 QUICK_GAMES = ("emoji", "reverse", "math", "ladder", "trivia", "riddle", "translate", "opposite", "oddone", "capitals")      # 1.14.0: the bot posts a challenge; the first right answer wins
@@ -45,7 +60,9 @@ def defaults() -> dict:
     return {"shared": {"wins_cmd": ["!فوز", "!wins"], "top_cmd": ["!الأوائل", "!top"], "random_cmd": ["لعبه؟", "لعبة؟"],
                        "list_cmd": ["العاب؟", "ألعاب؟", "!العاب", "games?"],      # 1.15.0 (owner): lists the games that are on
                        "rounds_per_stream": 0, "cooldown_seconds": 0, "enabled": True,      # 1.14.0: enabled = the main switch
-                       "auto_random_minutes": 0},      # 1.19.0: a random game (of the ones on) every N minutes; 0 = off
+                       "auto_random_minutes": 0,       # 1.19.0: a random game (of the ones on) every N minutes; 0 = off
+                       "series_gap": 3, "stop_cmd": ["وقف", "!وقف", "!stop"]},   # 1.22.2: «حروف؟ 10» = 10 rounds in a row, this many seconds apart
+
             "letters": {"enabled": False, "start_cmd": ["حروف؟", "!حروف"], "approve_cmd": ["!صح"],
                         "who_starts": "everyone", "round_seconds": 60, "auto_minutes": 0, "categories": list(CATEGORIES), "announce": True,
                         "letters": DEFAULT_LETTERS, "words": {c: [] for c in CATEGORIES}},

@@ -12,7 +12,7 @@ import re
 # type after "!". They are deliberately NOT Nightbot's names (!commands, !addcom, !editcom, !delcom, !title, !game), so
 # running both bots in one chat never makes them answer the same message.
 BUILTIN_NAMES = {"commands": "cmlist", "addcom": "cmadd", "editcom": "cmedit", "delcom": "cmdel",
-                 "title": "settitle", "game": "setgame"}
+                 "title": "settitle", "game": "setgame", "firstagain": "firstagain"}      # 1.22.2: !firstagain (mods): the first one cheated, another chance
 # 1.12.0: built-ins that answer a whole message instead of a "!" command. "app": «app?» or «برنامج؟» -> the app's website.
 PHRASE_BUILTINS = {"app"}
 BUILTIN_KEYS = set(BUILTIN_NAMES) | PHRASE_BUILTINS        # internal names (what Commands > Built-in can switch off)

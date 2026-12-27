@@ -175,7 +175,7 @@ def all_commands(commands, settings, games, lang: str = "en", channel: str = "")
             out.append(dict(r, kind="game", on=True, arg=""))
             seen.add(r["name"])
     off = set((settings or {}).get("disabled_builtins") or [])
-    for key, perm in BUILTIN_PUBLIC:
+    for key, perm in BUILTIN_PUBLIC + (("firstagain", "moderator"),):      # 1.22.2: !firstagain is for mods: not on the public page
         names = ["app?", "برنامج؟"] if key == "app" else [manage.BUILTIN_PREFIX + manage.BUILTIN_NAMES[key]]
         for n in names:
             if n not in seen:

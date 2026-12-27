@@ -45,6 +45,7 @@ hidden = (collect_submodules("twitchio") + collect_submodules("aiohttp")
 datas = [("core/dashboard.html", "core")] + collect_data_files("twitchio") + collect_data_files("webview")
 hidden += collect_submodules("core")     # 1.20.0: every part of the app, also the ones loaded only when used (Cloud backup, Game Radar, ...)
 hidden += collect_submodules("pystray")   # the tray icon (its Windows part is loaded by name at run time)
+datas += [("core/art", "core/art")]       # 1.22.2: the overlay's pictures (the Chat box's Bow style): they were missing in the installed app
 datas += [("icon.ico", ".")]              # the logo shown in the dashboard and in the tray
 hidden += ["sounddevice", "arabic_reshaper"]      # 1.17.0 (beta) Voice commands: the microphone, Arabic on the corner mic
 datas += collect_data_files("arabic_reshaper") + collect_data_files("_sounddevice_data")

@@ -35,6 +35,9 @@ DEFAULTS = {
     "games": minigames.defaults(),          # Mini games: letters (اسم، جماد، نبات، حيوان، بلاد) and scramble (رتب); off at first
     "game_rounds": {"stream": None, "rounds": 0},   # rounds played this stream (the "rounds per stream" limit; refills each stream)
     "game_wins": {},                        # wins per viewer: {user_id: {"name": ..., "wins": total, "games": {"letters": n, "scramble": m}}}
+    "points_games": {},                     # 1.22.2: Points games («صيد», «قنبلة»): their settings (core/pointsgames.py fills in every one)
+    "hunt_points": {},                      # 1.22.2: «صيد» points per viewer: {user_id: {"name", "login", "pts"}}; never part of game_wins
+    "bomb_points": {},                      # 1.22.2: «قنبلة» points, the same way, on their own
     "stream": {                       # the messages the bot says when your stream starts, comes back and ends (off until switched on)
         "enabled": True,              # the master switch for all four (each one also has its own switch)
         "start": {"enabled": False, "text": ""},       # an empty text means "the default in the app's language"
@@ -181,6 +184,8 @@ DEFAULTS = {
     "voice_fixes": {"items": []},
     "chatbox": {},
     "arena": {},                 # 1.19.0: Overlays > Arena (core/arena.py fills in every setting)
+    "latest": {},                # 1.22.2: Overlays > Latest events: which ones, texts, the look and your saved looks (core/latest.py)
+    "latest_events": {},         # 1.22.2: the last follow, sub, Bits and donation, kept by the bot
     "points": {},                # 1.21.0: Channel points (core/points.py fills in every setting)
     "points_twitch": {},         # 1.21.0: the rewards the app made on Twitch (their ids) and the last problem
     "dev_greet": {},             # 1.21.0: developers who turned their greeting in users' channels off (from the website)
@@ -193,6 +198,7 @@ DEFAULTS = {
     "viewer_stats": {},                     # 1.18.0: each viewer's messages and watch time (core/viewerstats.py), kept by the app
     "panel": {"on": False},                 # 1.18.0: the Twitch panel: send its leaderboard to the website (off until switched on)
     "panel_state": {},                      # 1.18.0: what was last sent for the Twitch panel, and the viewers' pictures
+    "sync_state": {},                       # 1.22.2: Sync with the website version (core/websync.py), kept on this side only
     "follow_anniv": {},                     # 1.18.0: the year each person's follow anniversary was last celebrated
 }
 

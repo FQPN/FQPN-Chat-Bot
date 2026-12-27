@@ -22,7 +22,7 @@ from . import followdates
 from . import viewerstats
 from . import chatbox
 from . import onebot
-from . import arena
+from . import arena, latest, pointsgames
 from . import gameradar
 from . import points, servermode, streamgames, sendgate
 from . import tokenrenew
@@ -255,6 +255,36 @@ class TwitchBot(commands.Bot):
             log.info("Bot ready: %s writes in the chat of %s", self.bot_account["login"], self.account["login"])
         else:
             log.info("Bot ready, connected as %s", self.account["login"])
+        if not (self.store.get("latest_events") or {}).get("follow"):
+            self._side(self._first_latest())
+        self._side(self._bits_pictures())
+
+    async def _bits_pictures(self) -> None:
+        """1.22.2: Latest events can show Twitch's own Bits picture (Twitch gives it to apps to show, like emotes)."""
+        try:
+            tiers = []
+            for c in await self.fetch_cheermotes():
+                if str(c.prefix).lower() == "cheer":
+                    for t in c.tiers:
+                        d = t.images.get("dark") or {}
+                        tiers.append((t.min_bits, (d.get("animated") or {}).get("4") or "", (d.get("static") or {}).get("4") or ""))
+            latest.set_cheer(tiers)
+        except Exception:
+            log.info("Latest events: couldn't read Twitch's Bits pictures (the style's own gem shows)")
+
+    async def _first_latest(self) -> None:
+        """1.22.2: Latest events has no last follower yet (a new install): Twitch knows who it is, so it isn't empty until the next one.
+        (Twitch doesn't tell who subbed, cheered or donated last: those come with the next one.)"""
+        try:
+            result = await self.create_partialuser(self.owner_id).fetch_followers(token_for=self.owner_id, first=1)
+            async for f in result.followers:
+                user, login = self._names(getattr(f, "user", None))
+                blocked = blocks.blocked_logins(self.store.get("blocklist"))
+                if user and login not in blocked and not (self.store.get("latest_events") or {}).get("follow"):
+                    latest.set_by_hand(self.store, "follow", user, "")
+                break
+        except Exception:
+            log.info("Latest events: couldn't read the last follower (the next one will show)")
 
     async def event_token_refreshed(self, payload) -> None:
         # Keep our saved token in sync with what TwitchIO refreshed (each account has its own file).
@@ -878,6 +908,8 @@ class TwitchBot(commands.Bot):
             viewer_stat=lambda login, kind: self._viewer_stat(login, kind, chatter, user),
             playing=gameradar.RADAR.current,
             last_game=lambda every=False, lang="en": streamgames.text(self.store, self.is_live, lang, every),
+            chatters=lambda: sum(1 for v in list(self._chatters.values()) if time.time() - v[0] <= 600),   # 1.22.2
+            category_time=lambda: streamgames.category_seconds(self.store, self.is_live),                 # 1.22.2
         )
 
     # ---------- 1.13.0 variables ----------
@@ -973,7 +1005,7 @@ class TwitchBot(commands.Bot):
         elapsed = (datetime.now(timezone.utc) - self.live_since).total_seconds() if self.live_since else 0
         for name, cmd in pinfirst.pin_commands(commands):
             window = int(cmd.get("window_min", pinfirst.WINDOW_MIN) or 0)
-            if window and getattr(self, "pin_window_applies", True) and elapsed > window * 60:   # 1.14.0: too late (not in Test chat)
+            if getattr(self, "pin_window_applies", True) and pinfirst.late((self.store.get("first_state") or {}).get(name), sid, window, elapsed, time.time()):   # 1.14.0: too late (not in Test chat)
                 states = dict(self.store.get("first_state") or {})
                 st = states.get(name) or {}
                 if st.get("stream") != sid:
@@ -993,6 +1025,8 @@ class TwitchBot(commands.Bot):
             if won is None:
                 continue
             states[name], streak = won
+            if cmd.get("pin", True) and "mid" not in states[name] and states[name]["winner"] == login:
+                states[name]["mid"] = str(payload.id)      # 1.22.2: the pinned message, to unpin it if their win is taken back
             self.store.save("first_state", states)
             self._log_activity("command", name, user)
             if cmd.get("pin", True):                     # 1.14.0: or only count the streak
@@ -1004,6 +1038,58 @@ class TwitchBot(commands.Bot):
                 await self._send(await expand(cmd.get("response") or pinfirst.DEFAULT_REPLY, ctx), payload, why="cmd:" + name)
             return True
         return False
+
+    def first_winners(self) -> dict:
+        """1.22.2: {command: who is first now} of this stream, for the page's "Give another chance"."""
+        sid = self._first_sid() if self.is_live else None
+        states = self.store.get("first_state") or {}
+        return {n: str(st.get("user") or st["winner"]) for n, _ in pinfirst.pin_commands(self.store.get("commands"))
+                for st in [states.get(n) or {}] if sid and st.get("stream") == sid and st.get("winner")}
+
+    async def first_again(self, name: str, user: str = "") -> str | None:
+        """1.22.2: the first one cheated: take their win back, unpin their message, and tell chat it's open again.
+        Returns who lost it, or None when nobody is first now."""
+        cmd = dict(pinfirst.pin_commands(self.store.get("commands"))).get(name)
+        sid = self._first_sid() if self.is_live else None
+        states = dict(self.store.get("first_state") or {})
+        old = states.get(name) or {}
+        new = pinfirst.retry(old, sid, time.time()) if cmd else None
+        if new is None or (user and user != str(old.get("user") or old["winner"])):      # (someone else is first since the page was drawn)
+            return None
+        states[name] = new
+        self.store.save("first_state", states)
+        if old.get("mid"):
+            await self._unpin(str(old["mid"]))
+        word = str((cmd.get("words") or ["first"])[0])
+        ar = (self.store.get("ui") or {}).get("language") == "ar"
+        try:
+            await self._send(f"المركز الأول مفتوح من جديد! اكتب «{word}» وخذه" if ar else f"It's open again! Type «{word}» to be first.", why="cmd:" + name)
+        except Exception:
+            log.exception("Couldn't tell chat that First is open again")
+        return str(old.get("user") or old["winner"])
+
+    async def _first_again_cmd(self, payload, user: str) -> None:
+        """!firstagain from a moderator. Two mods typing it together: the second one never takes the next, fair win."""
+        ar = (self.store.get("ui") or {}).get("language") == "ar"
+        pins = pinfirst.pin_commands(self.store.get("commands"))
+        states = self.store.get("first_state") or {}
+        won = self.first_winners()
+        if not self.is_live:
+            text = "هذا الأمر يشتغل وأنت لايف بس." if ar else "That only works while the stream is live."
+        elif not pins:
+            text = "ما فيه أمر «تثبيت أول رسالة» شغال." if ar else "There's no Pin first message command switched on."
+        elif any(time.time() - float((states.get(n) or {}).get("retry") or 0) < 15 for n, _ in pins):
+            text = "توه انفتح من جديد." if ar else "It was opened again just now."
+        elif not won:
+            text = "ما فيه أحد أول الحين." if ar else "Nobody is first right now."
+        else:
+            name = next(iter(won))
+            gone = await self.first_again(name, won[name])
+            if gone:
+                self._log_activity("manage", f"First taken back: {gone}", user)
+            return
+        if not self._on_cooldown("builtin:firstagain", 3):
+            await self._send(text, payload, why="cmd:!firstagain")
 
     FIRST_SAME_STREAM = 1800      # 1.18.0: live again within 30 minutes = the same stream for First in chat
 
@@ -1036,7 +1122,7 @@ class TwitchBot(commands.Bot):
         changed = False
         for name, cmd in pinfirst.pin_commands(self.store.get("commands")):
             window = int(cmd.get("window_min", pinfirst.WINDOW_MIN) or 0)
-            if window and elapsed > window * 60 and (states.get(name) or {}).get("stream") != sid:
+            if (states.get(name) or {}).get("stream") != sid and pinfirst.late(states.get(name), sid, window, elapsed, time.time()):
                 states[name] = pinfirst.missed(states.get(name), sid)
                 changed = True
         if changed:
@@ -1048,18 +1134,7 @@ class TwitchBot(commands.Bot):
         if seconds:
             params["duration_seconds"] = str(seconds)
         try:
-            if self.sender is not None:
-                status, _ = await self.sender.helix("PUT", "chat/pins", dict(params, broadcaster_id=str(self.owner_id), moderator_id=self.sender.bot_id))
-            else:
-                if self.separate:
-                    token = (botauth.load_token() or {}).get("access_token") or self.bot_account.get("access_token")
-                else:
-                    token = (auth.load_token() or {}).get("access_token") or self.account.get("access_token")
-                q = dict(params, broadcaster_id=str(self.owner_id), moderator_id=str(self.bot_account["user_id"]))
-                headers = {"Authorization": f"Bearer {token}", "Client-Id": auth.CLIENT_ID}
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
-                    async with s.put("https://api.twitch.tv/helix/chat/pins", params=q, headers=headers) as r:
-                        status = r.status
+            status = await self._pins_call("PUT", params)
         except Exception as e:
             log.warning("Could not pin the first message: %r", e)
             return False
@@ -1067,6 +1142,33 @@ class TwitchBot(commands.Bot):
             log.warning("Twitch did not pin the first message (answered %s; the bot account must be a moderator)", status)
             return False
         return True
+
+    async def _unpin(self, message_id: str) -> bool:
+        """1.22.2: Twitch's Unpin Chat Message (DELETE). Already gone (404) is fine: another pin replaced it, or its time was up."""
+        try:
+            status = await self._pins_call("DELETE", {"message_id": message_id})
+        except Exception as e:
+            log.warning("Could not unpin the first message: %r", e)
+            return False
+        if status not in (200, 204, 404):
+            log.warning("Twitch did not unpin the first message (answered %s; the bot account must be a moderator)", status)
+            return False
+        return True
+
+    async def _pins_call(self, method: str, params: dict) -> int:
+        if self.sender is not None:
+            status, _ = await self.sender.helix(method, "chat/pins", dict(params, broadcaster_id=str(self.owner_id), moderator_id=self.sender.bot_id))
+        else:
+            if self.separate:
+                token = (botauth.load_token() or {}).get("access_token") or self.bot_account.get("access_token")
+            else:
+                token = (auth.load_token() or {}).get("access_token") or self.account.get("access_token")
+            q = dict(params, broadcaster_id=str(self.owner_id), moderator_id=str(self.bot_account["user_id"]))
+            headers = {"Authorization": f"Bearer {token}", "Client-Id": auth.CLIENT_ID}
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
+                async with s.request(method, "https://api.twitch.tv/helix/chat/pins", params=q, headers=headers) as r:
+                    status = r.status
+        return status
 
     # ---------- Twitch events ----------
 
@@ -1122,6 +1224,10 @@ class TwitchBot(commands.Bot):
             self._seen_events.append(dedupe)
         if getattr(self, "stats", None) is not None:      # 1.14.0: Stream stats (also without a reply for this event)
             self.stats.event(key, value, *self._stats_stream())
+        try:                                              # 1.22.2: Overlays > Latest events (also while paused or without a reply)
+            latest.note(self.store, key, value, user, extra)
+        except Exception:
+            log.exception("Latest events: couldn't keep this one")
         self._notify_event(key, user, value, extra)
         if self.store.get("settings").get("paused") or (extra or {}).get("_no_reply"):
             return
@@ -1182,6 +1288,9 @@ class TwitchBot(commands.Bot):
         extra = {"amount": shown, "currency": d["currency"], "message": d["message"]}
         if muted:
             extra["_no_reply"] = True
+            extra["_hide"] = True             # 1.22.2: never on stream either (Latest events)
+        if d.get("test"):
+            extra["_test"] = True             # 1.22.2: a test tip doesn't replace your real last donation
         login = d["user"].lower().replace(" ", "_")
         if not d.get("test"):
             extra["total"] = self._add_total("donation", login, amount, d["currency"])
@@ -1693,6 +1802,11 @@ class TwitchBot(commands.Bot):
             await self._on_cheer(payload)
         except Exception:
             log.exception("Bits handling failed")
+        try:      # 1.22.2: Points games («صيد», «قنبلة»): before the mini games, so a wire's colour is never a mini game answer
+            if await pointsgames.games_of(self).message(payload, clean_chat(payload.text), user_level(payload.chatter)):
+                return
+        except Exception:
+            log.exception("Points game failed")
         try:
             if await self._game_message(payload):
                 return          # a game command, or the winning answer: nothing else answers it
@@ -1999,6 +2113,11 @@ class TwitchBot(commands.Bot):
                 await self._send(self._bt(f"Game: {await self._game()}"), payload)
             return
 
+        if name == "firstagain":           # 1.22.2: Pin first message: the first one cheated (the same as the page's "Give another chance")
+            if is_mod:
+                await self._first_again_cmd(payload, user)
+            return
+
     # ---------- changing the game and title (the built-ins and the shortcut commands) ----------
 
     async def _set_title(self, text: str, payload) -> None:
@@ -2265,7 +2384,14 @@ class TwitchBot(commands.Bot):
                 names = [minigames.aliases(c.get("start_cmd"))[0] for g, c in cfgs.items() if c.get("enabled") and minigames.aliases(c.get("start_cmd"))]
                 await self._send("🎮 الألعاب: " + " | ".join(names), payload, why="game")
             return True
-        if key in minigames.aliases(sh.get("random_cmd")):     # 1.14.0 «لعبه؟»: a random game among those this viewer may start
+        if key in minigames.aliases(sh.get("stop_cmd") or ["وقف", "!وقف", "!stop"]):    # 1.22.2: stop rounds in a row
+            sr = getattr(self, "_series", None)
+            if sr and (level >= 2 or uid == sr.get("by")):     # mods, the broadcaster, or who started them
+                await self._series_finish(stopped=user)
+                return True
+            return False
+        is_random = key in minigames.aliases(sh.get("random_cmd"))
+        if is_random:     # 1.14.0 «لعبه؟»: a random game among those this viewer may start
             can = [g for g, c in cfgs.items() if c.get("enabled") and level >= PERMISSION_LEVELS.get(c.get("who_starts", "everyone"), 3)]
             if not can:
                 return True
@@ -2274,7 +2400,7 @@ class TwitchBot(commands.Bot):
             if (game == picked) or (picked is None and cfg.get("enabled") and key in minigames.aliases(cfg.get("start_cmd"))):
                 if level >= PERMISSION_LEVELS.get(cfg.get("who_starts", "everyone"), 3):
                     block = None if level >= 4 else self._round_block(sh)     # the broadcaster can always start one
-                    if self.round and not self.round.over:
+                    if (self.round and not self.round.over) or getattr(self, "_series", None):
                         if not self._on_cooldown("game:busy", 10):
                             await self._send("في جولة شغالة الحين! ⏳", payload, why="game")
                     elif block and block[0] == "limit":
@@ -2284,7 +2410,13 @@ class TwitchBot(commands.Bot):
                         if not self._on_cooldown("game:cool", 10):
                             await self._send(f"⏳ الجولة الجاية بعد {self._wait_text(block[1])}", payload, why="game")
                     else:
-                        await self._game_start(game, cfg)
+                        n = minigames.series_count(arg)        # 1.22.2: «حروف؟ 10» = 10 rounds in a row
+                        if n > 1:
+                            self._series = {"total": n, "done": 0, "game": None if is_random else game, "level": level,
+                                            "by": uid, "by_name": user, "wins": {}, "task": None}
+                            await self._series_round()
+                        else:
+                            await self._game_start(game, cfg)
                 return True
         if key in minigames.aliases(sh.get("wins_cmd")):
             if not self._on_cooldown(f"game:wins:{uid}", 5):
@@ -2368,7 +2500,84 @@ class TwitchBot(commands.Bot):
             r.pending = [p for p in r.pending if p[0] != uid][-9:] + [(uid, user, text)]
         return False
 
-    async def _game_start(self, game="letters", cfg=None) -> None:
+    # ---------- 1.22.2: rounds in a row («حروف؟ 10», «لعبه؟ 5») ----------
+
+    async def _series_round(self) -> None:
+        """Starts the next round of the rounds in a row (a random game each time for «لعبه؟»)."""
+        sr = getattr(self, "_series", None)
+        if not sr:
+            return
+        sh = self._game_cfg("shared")
+        limit = int(sh.get("rounds_per_stream") or 0)
+        if limit and self._rounds_used() >= limit and sr["level"] < 4:
+            await self._series_finish(limit=limit)
+            return
+        game = sr["game"]
+        if game is None:
+            can = [g for g in minigames.GAME_KEYS if self._game_cfg(g).get("enabled") and sr["level"] >= PERMISSION_LEVELS.get(self._game_cfg(g).get("who_starts", "everyone"), 3)]
+            if not can:
+                await self._series_finish()
+                return
+            last = sr.get("last")
+            game = random.choice([g for g in can if g != last] or can)      # not the same game twice in a row
+        cfg = self._game_cfg(game)
+        if not cfg.get("enabled"):
+            await self._series_finish()
+            return
+        sr["done"] += 1
+        sr["last"] = game
+        await self._game_start(game, cfg, prefix=f"[{sr['done']}/{sr['total']}] ")
+
+    def _series_after_round(self, winner=None) -> None:
+        """A round of the rounds in a row ended (won or time's up): the next one in series_gap seconds, or the summary."""
+        sr = getattr(self, "_series", None)
+        if not sr:
+            return
+        if winner:
+            uid, name = winner
+            w = sr["wins"].setdefault(uid, [name, 0])
+            w[1] += 1
+        gap = int(self._game_cfg("shared").get("series_gap", 3) or 0)
+
+        async def go():
+            await asyncio.sleep(gap + 0.4)          # (after the round's own "won" / "time's up" line)
+            if getattr(self, "_series", None) is not sr:
+                return
+            if sr["done"] >= sr["total"]:
+                await self._series_finish()
+            else:
+                await self._series_round()
+        sr["task"] = asyncio.create_task(go())
+
+    async def _series_finish(self, stopped=None, limit=0) -> None:
+        """The end of the rounds in a row: the summary (who won the most), also when stopped early with «وقف»."""
+        sr = getattr(self, "_series", None)
+        if not sr:
+            return
+        self._series = None
+        t = sr.get("task")
+        if t and not t.done() and t is not asyncio.current_task():
+            t.cancel()
+        r = self.round
+        if stopped and r is not None and not r.done:            # «وقف» also ends the round in progress
+            r.done = True
+            self._round_ended()
+            if self._round_task:
+                self._round_task.cancel()
+        played = sr["done"]
+        top = sorted(sr["wins"].values(), key=lambda x: -x[1])[:3]
+        who = "، ".join(f"‏@{n} ({c})" for n, c in top)
+        if stopped:
+            head = f"⏹️ ‏@{stopped} وقف الجولات بعد {played} من {sr['total']}."
+        elif limit:
+            head = f"🚫 خلصت جولات هالبث ({limit}/{limit}) بعد {played} من {sr['total']}."
+        else:
+            head = f"🏁 خلصت الـ{sr['total']} جولات!"
+        tail = f" الأكثر فوزاً: {who}" if who else " ما أحد فاز بأي جولة."
+        await self._send(self._game_ann(self._game_cfg("shared")) + head + tail, why="game")
+        self._log_activity("game", f"series:{played}/{sr['total']}")
+
+    async def _game_start(self, game="letters", cfg=None, prefix="") -> None:
         if isinstance(game, dict):          # older callers passed only the letters game's settings
             game, cfg = "letters", game
         cfg = cfg if cfg is not None else self._game_cfg(game)
@@ -2393,7 +2602,7 @@ class TwitchBot(commands.Bot):
                     "opposite": f"🔄 ضد: «{r.prompt}» — أول واحد يكتب الضد يفوز! ({secs} ثانية)",
                     "capitals": (f"🏛️ عواصم: وش عاصمة «{r.prompt}»؟" if getattr(r, "to", "capital") == "capital" else f"🏛️ عواصم: «{r.prompt}» عاصمة أي دولة؟") + f" أول واحد يكتبها يفوز! ({secs} ثانية)",   # 1.21.0
                     "oddone": f"🕵️ الدخيل: {r.prompt} — وش الكلمة اللي ما تنتمي للباقي؟ أول واحد يكتبها يفوز! ({secs} ثانية)"}[game]
-            await self._send(self._game_ann(cfg) + text, why="game")
+            await self._send(self._game_ann(cfg) + prefix + text, why="game")
             self._log_activity("game", f"start:{minigames.GAME_NAMES[game]}:{r.prompt}")
         elif game == "scramble":
             recent = getattr(self, "_recent_words", None)
@@ -2402,11 +2611,11 @@ class TwitchBot(commands.Bot):
             self.round = r = minigames.new_scramble(cfg, recent)
             recent.append(r.word)
             cat = f" — الفئة: {r.category}" if r.category and cfg.get("show_category", True) else ""      # 1.10.0: makes it easier
-            await self._send(self._game_ann(cfg) + f"🔀 رتب الحروف: {minigames.tiles_text(r.tiles)}{cat} — أول واحد يكتب الكلمة يفوز! ({int(r.ends - time.time() + 0.5)} ثانية)", why="game")
+            await self._send(self._game_ann(cfg) + prefix + f"🔀 رتب الحروف: {minigames.tiles_text(r.tiles)}{cat} — أول واحد يكتب الكلمة يفوز! ({int(r.ends - time.time() + 0.5)} ثانية)", why="game")
             self._log_activity("game", f"start:رتب:{''.join(r.tiles)}")
         else:
             self.round = r = minigames.new_round(cfg)
-            await self._send(self._game_ann(cfg) + f"🎲 الفئة: {r.cat} — بحرف: {r.letter}. أول واحد يكتب الإجابة الصحيحة يفوز! ({int(r.ends - time.time() + 0.5)} ثانية)", why="game")
+            await self._send(self._game_ann(cfg) + prefix + f"🎲 الفئة: {r.cat} — بحرف: {r.letter}. أول واحد يكتب الإجابة الصحيحة يفوز! ({int(r.ends - time.time() + 0.5)} ثانية)", why="game")
             self._log_activity("game", f"start:{r.cat}:{r.letter}")
         self._auto_started()[game] = time.time()       # an automatic round of this game waits its full time again
         self._count_round()                             # counts toward "rounds per stream" (All games)
@@ -2427,6 +2636,7 @@ class TwitchBot(commands.Bot):
                 end = (f"⏰ انتهى الوقت! ما أحد كتب {getattr(r, 'count', 3)} كلمات بحرف «{getattr(r, 'letter', '')}»." if game == "ladder"
                        else f"⏰ انتهى الوقت! الجواب كان «{r.answer}»" + (f" (الباقي: {r.why})" if getattr(r, "why", "") else ""))
                 await self._send(self._game_ann(self._game_cfg(game)) + end, why="game")
+                self._series_after_round()           # 1.22.2
             return
         if game == "scramble" and self._game_cfg("scramble").get("hint", True):
             await asyncio.sleep(max(0.0, r.hint_at - time.time()))
@@ -2440,9 +2650,11 @@ class TwitchBot(commands.Bot):
             cfg = self._game_cfg(game)
             if game == "scramble":
                 await self._send(self._game_ann(cfg) + f"⏰ انتهى الوقت! الكلمة كانت «{r.word}»", why="game")
+                self._series_after_round()           # 1.22.2
                 return
             ex = minigames.examples(r.cat, r.letter, (cfg.get("words") or {}).get(r.cat, []))
             await self._send(self._game_ann(cfg) + "⏰ انتهى الوقت! ما أحد فاز." + (f" أمثلة: {'، '.join(ex)}" if ex else ""), why="game")
+            self._series_after_round()               # 1.22.2
 
     async def _game_win(self, uid, user, word) -> None:
         r = self.round
@@ -2466,13 +2678,16 @@ class TwitchBot(commands.Bot):
             if getattr(r, "why", ""):                  # 1.15.0 «الدخيل»: what the other three have in common
                 won += f"(الباقي: {r.why}) "
             await self._send(self._game_ann(cfg) + won + tail, why="game", user=user)
+            self._series_after_round((str(uid), user))        # 1.22.2
             return
         if game == "scramble":
             self._log_activity("game", f"win:رتب:{word}", user)
             await self._send(self._game_ann(cfg) + f"🎉 ‏@{user} رتّب الكلمة «{word}»! " + tail, why="game", user=user)
+            self._series_after_round((str(uid), user))        # 1.22.2
             return
         self._log_activity("game", f"win:{r.cat}:{word}", user)
         await self._send(self._game_ann(cfg) + f"🎉 ‏@{user} فاز بكلمة «{word}»! " + tail, why="game", user=user)
+        self._series_after_round((str(uid), user))            # 1.22.2
 
     @staticmethod
     def _game_ann(cfg) -> str:
@@ -2486,6 +2701,9 @@ class TwitchBot(commands.Bot):
             return None
         now = time.time()
         out = {"game": getattr(r, "key", "letters"), "left": max(0, round(r.ends - now, 1)), "seconds": getattr(r, "seconds", 0) or max(1, round(r.ends - now))}
+        sr = getattr(self, "_series", None)
+        if sr:
+            out["series"] = [sr["done"], sr["total"]]        # 1.22.2: "round 3 of 10" on the page
         if out["game"] in minigames.QUICK_GAMES:      # 1.14.0: the challenge (and the hint once given)
             out["prompt"], out["hint"] = r.prompt, (r.hint if r.hinted else "")
             if out["game"] == "ladder":
@@ -2506,6 +2724,8 @@ class TwitchBot(commands.Bot):
         """Automatic rounds while live: each game every N minutes of its own (its settings; 0 = off), counted from that
         game's last round — or, 1.19.0, one random game every N minutes (All games), which then stands in for those. Never two rounds at once, and at least a minute after any round ended (no rounds back to back)."""
         if not getattr(self, "is_live", False) or self.store.get("settings").get("paused"):
+            return
+        if getattr(self, "_series", None):          # 1.22.2: rounds in a row are going on
             return
         if self.round is not None and not self.round.over:
             return
@@ -2568,7 +2788,8 @@ class TwitchBot(commands.Bot):
                     if counters.pop(f"cmd:{name}", None) is not None:
                         self.store.save("counters", counters)
             if action in ("add", "edit"):
-                games = minigames.command_names(self.store.get("games") or {})
+                games = dict(minigames.command_names(self.store.get("games") or {}),
+                             **{n: "points" for n in pointsgames.command_names(pointsgames.cfg_of(self.store))})
                 mine = [name] + list((work.get(name) or {}).get("aliases", []))
                 clash = next((n for n in mine if n in games), None)
                 if clash:          # a mini game would answer first and the command would never work

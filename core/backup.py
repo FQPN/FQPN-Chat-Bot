@@ -17,6 +17,8 @@ PARTS = ["commands", "timers", "events", "greetings", "blocklist", "moderation",
          "stream", "giveaway", "settings", "prefs", "ui", "follow_dates", "voice_fixes", "chatbox", "public_banner",
          "viewer_stats", "chat_colors", "game_radar",
          "arena", "counter_overlay", "counter_meta", "event_totals", "panel",
+         "points_games", "hunt_points", "bomb_points",      # 1.22.2: Points games: the settings and everyone's points
+         "latest", "latest_events",      # 1.22.2: Latest events on stream: your style, and the last names
          "points", "stream_games"]   # 1.21.0: + last streams' games; 1.21.0: the Channel points page (never the reward ids on Twitch or the VIPs given: those belong to that channel's run)  #   # 1.20.0: also the Arena, the counters on stream, {total} amounts and the Twitch panel switch     # 1.18.0 (Twitch panel): each viewer's messages and watch time     # 1.18.0: + first follow dates, Voice spelling fixes
 MAX_BYTES = 5_000_000
 
@@ -54,6 +56,85 @@ def summary(backup: dict) -> dict:
             "blocked": n((p.get("blocklist") or {}).get("users")) + n((p.get("blocklist") or {}).get("timed")) if isinstance(p.get("blocklist"), dict) else 0,
             "games": sum(1 for k, g in games.items() if k != "shared" and isinstance(g, dict) and g.get("enabled")),
             "parts": [k for k in PARTS if k in p]}
+
+
+LIST_MAX = 40          # names shown per list (the rest is a number)
+
+
+def _js(x) -> str:
+    return json.dumps(x, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _keyed(cur: dict, new: dict, label=None) -> dict:
+    """added / removed / changed keys of two dicts (label(key, old, new) can say how it changed)."""
+    cur = cur if isinstance(cur, dict) else {}
+    new = new if isinstance(new, dict) else {}
+    added = [k for k in new if k not in cur]
+    removed = [k for k in cur if k not in new]
+    changed = [k for k in new if k in cur and _js(new[k]) != _js(cur[k])]
+    out = {}
+    for name, keys in (("added", added), ("removed", removed), ("changed", changed)):
+        if keys:
+            shown = [label(k, cur.get(k), new.get(k)) if label else str(k) for k in sorted(keys, key=lambda x: str(x).lower())]
+            out[name] = shown[:LIST_MAX]
+            if len(shown) > LIST_MAX:
+                out[name + "_more"] = len(shown) - LIST_MAX
+    return out
+
+
+def _by(items, key) -> dict:
+    out = {}
+    for i, x in enumerate(items if isinstance(items, list) else []):
+        k = key(x) if isinstance(x, dict) else (x if isinstance(x, str) else None)
+        out[str(k if k not in (None, "") else "#%d" % (i + 1))] = x
+    return out
+
+
+def diff(cur_get, parts: dict) -> dict:
+    """1.22.2 "What changed": what restoring these parts would change here. cur_get(name) = what's here now.
+    {"commands": {"added": [...], "removed": [...], "changed": [...]}, "timers": {...}, "counters": {...},
+     "greetings": {...}, "blocked": {...}, "other": [part names that differ], "same": True when nothing differs}"""
+    out, other = {}, []
+    for name, new in (parts or {}).items():
+        if name not in PARTS and name not in ("first_state",):
+            continue
+        cur = cur_get(name)
+        if _js(cur) == _js(new):
+            continue
+        if name == "commands":
+            d = _keyed(cur, new, lambda k, a, b: "!" + str(k).lstrip("!"))
+        elif name == "timers":
+            key = lambda x: x.get("name") or (x.get("message") or "")[:30]
+            d = _keyed(_by(cur, key), _by(new, key))
+        elif name == "counters":
+            d = _keyed(cur, new, lambda k, a, b: str(k) if a is None or b is None else "%s: %s → %s" % (k, a, b))
+        elif name == "greetings":
+            key = lambda x: x.get("user") or x.get("login") or x.get("name")
+            d = _keyed(_by((cur or {}).get("users") if isinstance(cur, dict) else [], key),
+                       _by((new or {}).get("users") if isinstance(new, dict) else [], key))
+            if not d:
+                other.append(name)
+        elif name == "blocklist":
+            c = cur if isinstance(cur, dict) else {}
+            n = new if isinstance(new, dict) else {}
+            d = _keyed(_by(c.get("users"), lambda x: x.get("user") or x.get("login")), _by(n.get("users"), lambda x: x.get("user") or x.get("login")))
+            w = _keyed(_by(c.get("words"), lambda x: x.get("word")), _by(n.get("words"), lambda x: x.get("word")))
+            if d:
+                out["blocked"] = d
+            if w:
+                out["words"] = w
+            if not d and not w:
+                other.append(name)
+            continue
+        else:
+            other.append(name)
+            continue
+        if d:
+            out[name] = d
+    if other:
+        out["other"] = other
+    out["same"] = not out
+    return out
 
 
 class BackupError(Exception):
@@ -134,6 +215,11 @@ def restore(store, backup: dict, validate, apply_side_effects=None) -> dict:
                 from . import chatbox
                 data = chatbox.clean_colors(raw)
                 store.save(name, data, allow_empty=True)
+                done.append(name)
+                continue
+            if name == "latest_events":         # 1.22.2: the last names, checked
+                from . import latest
+                store.save(name, latest.clean_events(raw), allow_empty=True)
                 done.append(name)
                 continue
             if name in ("counter_overlay", "counter_meta", "event_totals", "panel"):   # 1.20.0: plain settings, checked for shape

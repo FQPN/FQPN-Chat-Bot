@@ -18,7 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import onebot
+from . import onebot, pointsgames
 from . import accounts, auth, botauth, cmdhistory, counters as counters_mod, desktop, editor, events, greetings, manage, minigames, moderation, notify, pinfirst, publiclist, support, updater, blocks
 from .store import EmptySaveRefused, Store
 
@@ -73,7 +73,7 @@ PAGE = Path(__file__).resolve().parent / "dashboard.html"
 ICON = Path(__file__).resolve().parent.parent / "icon.ico"   # next to main.py (and inside the installed program folder)
 PERMISSIONS = ("everyone", "subscriber", "vip", "moderator", "broadcaster")
 SECTIONS = ("commands", "timers", "greetings", "events", "blocklist", "settings", "ui", "prefs", "stream", "moderation", "games", "game_wins",
-            "voice_fixes", "chatbox", "public_banner", "arena", "points")      # 1.21.0: + Channel points   # 1.18.0: Voice spelling fixes, the Chat box overlay
+            "voice_fixes", "chatbox", "public_banner", "arena", "points", "latest", "points_games", "hunt_points", "bomb_points")      # 1.22.2: + Latest events   # 1.21.0: + Channel points   # 1.18.0: Voice spelling fixes, the Chat box overlay
 _LOGIN = re.compile(r"[a-z0-9_]{1,25}")
 
 
@@ -258,13 +258,19 @@ def bots_info(state):
     return {"active": str(accounts.ACTIVE["id"]), "channels": chans, "bots": bots, "chsend": [c for c in chsend if c["channels"]]}
 
 
-def game_command_clash(games, commands):
+def game_command_clash(games, commands, points_games=None):
     """A plain reason when a game command and one of your own commands have the same name, else None. The game would
     answer first and your command would silently stop working, so the save is refused instead."""
     used = manage.names_in_use(commands or {})
     for name in minigames.command_names(games or {}):
         if name in used:
             return f"{name} is both a mini game command and your command {used[name]}. Rename one of them."
+    mini = minigames.command_names(games or {})
+    for name in pointsgames.command_names(points_games):          # 1.22.2: «صيد؟», «قنبلة؟» (only the ones that are on)
+        if name in used:
+            return f"{name} is both a points game's word and your command {used[name]}. Rename your command first."
+        if name in mini:
+            return f"{name} is both a points game's word and a mini game's command. Rename the mini game's command first."
     return None
 
 
@@ -920,7 +926,8 @@ def validate(section: str, data, prefix: str = "!"):
                                rounds_per_stream=int(_number(sh.get("rounds_per_stream", 0), "Rounds per stream", 0, minigames.MAX_ROUNDS)),
                                cooldown_seconds=int(_number(sh.get("cooldown_seconds", 0), "Cooldown between rounds", 0, minigames.MAX_COOLDOWN)),
                                enabled=_bool(sh.get("enabled", True), "All mini games"),
-                               auto_random_minutes=int(_number(sh.get("auto_random_minutes", 0), "Random game every", 0, 240)))}
+                               auto_random_minutes=int(_number(sh.get("auto_random_minutes", 0), "Random game every", 0, 240)),
+                               series_gap=int(_number(sh.get("series_gap", 3), "Wait between rounds in a row", 0, minigames.SERIES_GAP_MAX)))}
 
     if section == "public_banner":         # 1.18.0: the public page's banner (a picture made small by the page first)
         from . import publiclist
@@ -948,6 +955,13 @@ def validate(section: str, data, prefix: str = "!"):
         try:
             return arena.validate(data)
         except arena.ArenaError as e:
+            raise ValidationError(str(e))
+
+    if section == "latest":                # 1.22.2: Overlays > Latest events (core/latest.py checks every key)
+        from . import latest
+        try:
+            return latest.validate(data)
+        except latest.LatestError as e:
             raise ValidationError(str(e))
 
     if section == "chatbox":               # 1.18.0: the Chat box overlay's settings (core/chatbox.py checks every key)
@@ -979,6 +993,12 @@ def validate(section: str, data, prefix: str = "!"):
             out.append({"heard": heard, "to": to, "kind": "name" if f.get("kind") == "name" else "word",
                         "auto": f.get("auto") is True, "n": max(0, n), "at": max(0, at)})
         return {"items": out}
+
+    if section in ("points_games", "hunt_points", "bomb_points"):        # 1.22.2: Points games (core/pointsgames.py checks every key)
+        try:
+            return pointsgames.clean(data) if section == "points_games" else pointsgames.clean_points(data)
+        except pointsgames.PointsGamesError as e:
+            raise ValidationError(str(e))
 
     if section == "game_wins":
         if not isinstance(data, dict) or len(data) > 100000:
@@ -1172,6 +1192,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             "overlay_order": counters_mod.order(store),       # 1.17.0: the order they were switched on (new ones at the bottom)
             "overlay_has_first": any(isinstance(c, dict) and c.get("action") == "pinfirst" and c.get("enabled", True) is not False
                                      for c in (store.get("commands") or {}).values()),
+            "first_now": bot.first_winners() if bot and hasattr(bot, "first_winners") else {},   # 1.22.2: who is first this stream (Give another chance)
             "voice": _voice_brief(),                      # 1.17.0 (beta): a voice question waiting for yes / no
             "radar": _radar_brief(),                      # 1.20.0: Game Radar: the game open now, a question waiting
             "avatar": state.get("avatar") if account else None,
@@ -1446,7 +1467,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         """1.14.0: what's inside a backup file, before restoring it (nothing changes)."""
         from . import backup
         try:
-            return web.json_response({"summary": backup.summary(await _backup_read(request))})
+            b = await _backup_read(request)
+            return web.json_response({"summary": backup.summary(b), "changes": backup.diff(store.get, b.get("parts") or {})})   # 1.22.2: + what would change
         except backup.BackupError as e:
             return web.json_response({"error": str(e)}, status=400)
 
@@ -1487,7 +1509,9 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                     vs.data = {"users": dict(new.get("users") or {}), "wizebot": dict(new.get("wizebot") or {})}
                     vs.dirty = False
 
+        changes = backup.diff(store.get, b.get("parts") or {})       # 1.22.2: "What changed" after restoring
         res = backup.restore(store, b, lambda n, d: validate(n, keep_tour_flag(n, d, store)), side_effects)
+        res["changes"] = changes
         log.info("Backup restored (%d parts; skipped: %s); the setup before is %s", len(res["restored"]), res["skipped"], safety)
         return web.json_response(dict(res, safety=safety, summary=backup.summary(b)))
 
@@ -1633,6 +1657,13 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                 await C.back_up(store, _backup_now(), login, "now")
             elif action == "history":
                 return _cloud_view({"history": await C.history(store, login)})
+            elif action == "peek":                     # 1.22.2: Backup preview: what's in it and what restoring would change
+                text = await C.fetch(store, str(body.get("id") or ""))
+                try:
+                    b = backup.read(text)
+                except backup.BackupError as e:
+                    return web.json_response({"error": str(e)}, status=400)
+                return web.json_response({"summary": backup.summary(b), "changes": backup.diff(store.get, b.get("parts") or {})})
             elif action == "restore":
                 text = await C.fetch(store, str(body.get("id") or ""))
                 try:
@@ -1698,12 +1729,23 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         def check_commands(cmds):
             return validate("commands", cmds)
         def clash(cmds):
-            return game_command_clash(store.get("games"), cmds)
+            return game_command_clash(store.get("games"), cmds, pointsgames.cfg_of(store))
         try:
             made = counters_mod.act(store, request.match_info["action"], body, check_commands, clash)
         except (counters_mod.CounterError, ValidationError, manage.CommandError) as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"counters": counters_mod.view(store), "made": made or []})
+
+    async def first_again(request):
+        """1.22.2: Pin first message > Give another chance: the first one cheated."""
+        try:
+            body = await request.json()
+            name = str(body.get("name") or "")
+        except Exception:
+            return web.json_response({"error": "That data couldn't be read."}, status=400)
+        bot = state.get("bot")
+        who = await bot.first_again(name, str(body.get("user") or "")) if bot and hasattr(bot, "first_again") else None
+        return web.json_response({"user": who, "first_now": bot.first_winners() if bot and hasattr(bot, "first_winners") else {}})
 
     async def sound_file(request):
         from . import sounds
@@ -1760,6 +1802,9 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     async def art_file(request):
         """1.19.0: the overlay's pictures (the ribbon, the bow, the blossom). Only these, only from core/art."""
         name = str(request.match_info.get("name", ""))
+        if name == "latest.json":            # 1.22.2: the drawings of Latest events (inside the program, so they are always there)
+            from . import latest_art
+            return web.Response(text=latest_art.ART, content_type="application/json", headers={"Cache-Control": "public, max-age=86400"})
         if name not in ART_FILES:
             raise web.HTTPNotFound()
         path = Path(__file__).resolve().parent / "art" / name
@@ -1793,8 +1838,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             elif sid:     # 1.18.0: the first minutes are over and nobody was first: «Who's first today?» leaves the stream
                 window = int(cmd.get("window_min", pinfirst.WINDOW_MIN) or 0)
                 since = getattr(bot, "live_since", None)
-                late = bool(window and since and (datetime.now(timezone.utc) - since).total_seconds() > window * 60)
-                if st.get("stream") == sid or late:
+                late = pinfirst.late(st, sid, window, (datetime.now(timezone.utc) - since).total_seconds() if since else 0, time.time())
+                if late or (st.get("stream") == sid and not st.get("retry")):       # 1.22.2: another chance: «Who's first today?» is back
                     first["over"] = True
         pos = counters_mod.positions(store)
         if first:
@@ -1818,6 +1863,12 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                 chat = {"cfg": cb, "box": chatbox.box_of(store), "items": items, "now": time.time(), "ver": chatbox.BUF.ver,
                         "samples": chatbox.samples(lang) if request.query.get("edit") else None,
                         "burls": chatbox.badge_samples() if request.query.get("edit") else None}
+        lat = None                           # 1.22.2: Latest events (not on the Chat box's own link)
+        if not (request.query.get("chat") or request.query.get("cb") or request.query.get("only")):
+            from . import latest
+            own = bool(request.query.get("lat"))           # its own preview: also while it's switched off
+            lat = latest.view(store, lang, samples=own or bool(request.query.get("edit")))
+            lat = dict(lat, pos=pos.get("latest")) if lat["on"] or own else None
         from . import arena                  # 1.19.0: the Arena: its settings + what happened since the overlay last asked
         acfg = arena.cfg_of(store)
         try:
@@ -1828,12 +1879,32 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             arena.ARENA.polled = time.time()       # 1.21.0: the real overlay (OBS) is open: Channel points rewards will be seen
         if acfg["on"]:
             arena.ARENA.sweep(acfg)                 # 1.19.0: soldiers of viewers who have gone quiet walk off
-        ar = dict(arena.ARENA.view(after), cfg={k: acfg[k] for k in ("on", "kind", "speed", "max", "grow", "crown", "size", "names", "blood", "ground", "left", "right")})   # 1.20.0: + kind (soldiers or bears)
+        ar = dict(arena.ARENA.view(after), cfg={k: acfg[k] for k in ("on", "kind", "speed", "max", "grow", "crown", "size", "names", "blood", "bloody", "ground", "left", "right")})   # 1.20.0: + kind (soldiers or bears)
         return web.json_response({"counters": [dict(r, icon=overlays.icon_for(r["name"]), pos=pos.get("c:" + r["name"])) for r in rows],
-                                  "chat": chat, "arena": ar,
+                                  "chat": chat, "arena": ar, "latest": lat,
                                   "first": first, "lang": lang, "has_first_cmd": bool(cmds), "order": counters_mod.order(store),
                                   "accent": str((store.get("ui") or {}).get("accent") or "#9a1118"),
                                   "v": overlays.VERSION})
+
+    async def latest_events(request):
+        """1.22.2: Overlays > Latest events: the last names (GET); POST {"test": kind} plays a made-up one, {"set": kind, name, text} writes one by hand."""
+        from . import latest
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return web.json_response({"error": "That data couldn't be read."}, status=400)
+            if "test" in body:
+                return web.json_response({"k": latest.test(str(body.get("test") or ""))})
+            try:
+                latest.set_by_hand(store, body.get("set"), body.get("name"), body.get("text"))
+            except latest.LatestError as e:
+                return web.json_response({"error": str(e)}, status=400)
+        lang = "ar" if (store.get("ui") or {}).get("language") == "ar" else "en"
+        return web.json_response({k: {"name": e["name"], "text": latest.amount_text(k, e, lang), "at": e.get("at", 0)}
+                                  for k, e in latest.clean_events(store.get(latest.DATA)).items()})
 
     async def arena_test(request):
         """1.19.0: Overlays > Arena: «Drop 5 test soldiers» / «Clear the field» (made-up viewers, nothing in your Twitch chat)."""
@@ -1890,6 +1961,12 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             from . import viewerstats
             vs = viewerstats.ViewerStats(store)
         return vs
+
+    async def points_games_status(request):
+        """1.22.2: Mini games > Points games: can the bot see who only watches (ok | scopes | another problem)."""
+        scopes = (auth.load_token() or {}).get("scopes") or []
+        return web.json_response({"watch": "scopes" if scopes and "moderator:read:chatters" not in scopes
+                                  else (getattr(state.get("bot"), "watch_problem", None) or "ok")})
 
     async def panel_view(request):
         data = auth.load_token() or {}
@@ -1984,7 +2061,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         if body.get("batch"):          # 1.17.0: "Undo the whole import"
             try:
                 n = cmdhistory.undo_batch(store, body.get("id"), lambda c: validate("commands", c),
-                                          lambda c: game_command_clash(store.get("games"), c))
+                                          lambda c: game_command_clash(store.get("games"), c, pointsgames.cfg_of(store)))
             except (cmdhistory.UndoError, ValidationError, manage.CommandError, EmptySaveRefused) as e:
                 return web.json_response({"error": str(e)}, status=400)
             return web.json_response({"ok": True, "name": "", "count": n, "commands": store.get("commands")})
@@ -1994,7 +2071,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             eid = e.get("id") if e else None
         try:
             name = cmdhistory.undo(store, eid, lambda c: validate("commands", c),
-                                   lambda c: game_command_clash(store.get("games"), c))
+                                   lambda c: game_command_clash(store.get("games"), c, pointsgames.cfg_of(store)))
         except (cmdhistory.UndoError, ValidationError, manage.CommandError) as e:
             return web.json_response({"error": str(e)}, status=400)
         except EmptySaveRefused as e:
@@ -2072,7 +2149,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
                 cmds = validate("commands", cmds)
             except ValidationError as e:
                 return web.json_response({"error": str(e)}, status=400)
-            clash = game_command_clash(store.get("games"), cmds)
+            clash = game_command_clash(store.get("games"), cmds, pointsgames.cfg_of(store))
             if clash:
                 return web.json_response({"error": clash}, status=400)
             trows = [r for r in (body.get("timers") or []) if isinstance(r, dict)][:200]
@@ -2336,6 +2413,11 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         if section == "arena":             # 1.19.0: every setting filled in
             from . import arena
             return web.json_response(arena.cfg_of(store))
+        if section == "points_games":      # 1.22.2: every setting filled in
+            return web.json_response(pointsgames.cfg_of(store))
+        if section == "latest":            # 1.22.2: every setting filled in
+            from . import latest
+            return web.json_response(latest.cfg_of(store))
         if section == "chatbox":           # 1.18.0: every setting filled in (a new install has none saved yet)
             from . import chatbox
             return web.json_response(chatbox.cfg_of(store))
@@ -2352,7 +2434,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         except (ValueError, AttributeError):
             return web.json_response({"error": "That data couldn't be read."}, status=400)
         clash = game_command_clash(data if section == "games" else store.get("games"),
-                                   data if section == "commands" else store.get("commands")) if section in ("games", "commands") else None
+                                   data if section == "commands" else store.get("commands"),
+                                   data if section == "points_games" else pointsgames.cfg_of(store)) if section in ("games", "commands", "points_games") else None
         if clash:
             return web.json_response({"error": clash}, status=400)
         if section == "prefs":
@@ -2573,6 +2656,75 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             wake.set()
         return web.json_response({"ok": True})
 
+    async def tray(request):
+        """1.22.2: the tray icon's menu (launcher.py): GET = is the bot paused, which language; POST {"pause": bool}
+        uses the dashboard's own Pause switch, so the page and the tray always agree."""
+        if request.method == "POST":
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            if "pause" in body:
+                st = dict(store.get("settings") or {})
+                st["paused"] = bool(body.get("pause"))
+                store.save("settings", st)
+                log.info("Bot %s from the tray icon", "paused" if st["paused"] else "resumed")
+        ui = store.get("ui") or {}
+        return web.json_response({"paused": bool((store.get("settings") or {}).get("paused")),
+                                  "lang": "ar" if ui.get("language") == "ar" else "en"})
+
+    # ---------- 1.22.2: Sync with the website version (Settings > App) ----------
+
+    async def sync_get(request):
+        from . import websync
+        return web.json_response(websync.status(store))
+
+    async def sync_set(request):
+        from . import websync
+        body = await request.json()
+        c = websync.config(store)
+        if "on" in body:
+            c["on"] = bool(body["on"])
+        if isinstance(body.get("groups"), dict):
+            for g in websync.GROUPS:
+                if g in body["groups"]:
+                    c["groups"][g] = bool(body["groups"][g])
+        store.save(websync.SECTION, c)
+        sy = state.get("sync")
+        if sy is not None and (body.get("now") or body.get("on")):
+            sy.wake.set()
+        return web.json_response(websync.status(store))
+
+    async def sync_kept(request):
+        """A kept copy: peek = what bringing it back would change; restore = bring it back (what's here now is kept
+        too, so that can be undone the same way). It then syncs out as the newest change."""
+        from . import backup, websync
+        body = await request.json()
+        doc = websync.kept_read(store, body.get("file"))
+        if doc is None:
+            return web.json_response({"error": "gone"}, status=404)
+        part, data = doc["part"], doc.get("data")
+        if body.get("action") == "restore":
+            changes = backup.diff(store.get, {part: data})
+            try:
+                checked = validate(part, data) if part in ("commands", "timers", "events", "greetings", "blocklist", "moderation") else data
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+            websync._keep(store, part, store.get(part), "before")
+            if part == "commands":
+                store.save(part, checked, allow_empty=True, by="you")
+            else:
+                store.save(part, checked, allow_empty=True)
+            if part == "commands" and state.get("publist_wake") is not None:
+                state["publist_wake"].set()
+            sy = state.get("sync")
+            if sy is not None:
+                sy.wake.set()
+            log.info("Sync: brought back a kept copy of %s (%s)", part, body.get("file"))
+            return web.json_response({"ok": True, "part": part, "changes": changes, "sync": websync.status(store)})
+        return web.json_response({"part": part, "made": doc.get("made"), "from": doc.get("from"),
+                                  "changes": backup.diff(store.get, {part: data})})
+
     async def notify_test(request):
         shown = notify.send(dict(store.get("prefs"), notify=True), "FQPN's Chat Bot", "This is a test notification.")
         return web.json_response({"ok": bool(shown)})
@@ -2604,8 +2756,12 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_get("/api/giveaway", giveaway_view)      # 1.13.0: Giveaways
     app.router.add_post("/api/titlebar", titlebar_set)      # 1.13.0: the window's top bar in the app's colors
     app.router.add_post("/api/giveaway/{action}", giveaway_action)
+    app.router.add_get("/api/points_games/status", points_games_status)      # 1.22.2
     app.router.add_post("/api/game_wins/set", game_wins_set)      # 1.17.0 (owner)
+    app.router.add_post("/api/first/again", first_again)               # 1.22.2
     app.router.add_post("/api/counters/{action}", counter_action)      # 1.15.0 (owner)
+    app.router.add_get("/api/latest/events", latest_events)            # 1.22.2: Latest events
+    app.router.add_post("/api/latest/events", latest_events)
     app.router.add_get("/overlay", overlay_page)                       # 1.17.0: on stream (OBS Browser Source)
     app.router.add_get("/chat", overlay_page)                          # 1.18.0: the Chat box, its own Browser Source (any scene, any size)
     app.router.add_get("/overlay/counters", overlay_page)              #   (the first name it had while testing)
@@ -2631,6 +2787,11 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_post("/api/disconnect", disconnect)
     app.router.add_post("/api/reconnect", reconnect)
     app.router.add_post("/api/restart", restart)
+    app.router.add_get("/api/sync", sync_get)      # 1.22.2: Sync with the website version
+    app.router.add_post("/api/sync", sync_set)
+    app.router.add_post("/api/sync/kept", sync_kept)
+    app.router.add_get("/api/tray", tray)          # 1.22.2: the tray icon's Pause / Restart
+    app.router.add_post("/api/tray", tray)
     app.router.add_post("/api/botaccount/connect", bot_connect)
     app.router.add_post("/api/donations/{service}/connect", donation_connect)
     app.router.add_post("/api/donations/{service}/disconnect", donation_disconnect)

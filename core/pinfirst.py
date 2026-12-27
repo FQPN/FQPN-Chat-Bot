@@ -82,18 +82,61 @@ def claim(state: dict, stream_id, login: str, user: str, once: bool = True, now:
     already taken (once per stream) or the last pin was less than 30 s ago (once per stream off)."""
     st = dict(state or {})
     peaks = dict(st.get("peaks") or {})          # 1.14.0: each viewer's best streak ever ($(firststreakpeak))
-    if st.get("stream") == stream_id and st.get("winner"):
+    same = st.get("stream") == stream_id
+    if same and login in (st.get("out") or []):
+        return None                              # 1.22.2: their win was taken back this stream (another chance)
+    if same and st.get("winner"):
         if once or now - float(st.get("at") or 0) < REPLAY_GAP:
             return None
         st["at"] = now
         return st, int(st.get("streak") or 0) if st.get("winner") == login else 0     # a later pin: the streak stays the first winner's
-    streak = int(st.get("streak") or 0) + 1 if st.get("winner") == login else 1
+    base = (st.get("base") or {}) if same else st             # 1.22.2: after "another chance", as it was before the win that was taken back
+    streak = int(base.get("streak") or 0) + 1 if base.get("winner") == login else 1
+    prev = {"winner": base.get("winner") or "", "user": base.get("user") or "", "streak": int(base.get("streak") or 0), "peak": int(peaks.get(login) or 0)}
     peaks[login] = max(int(peaks.get(login) or 0), streak)
     counts = dict(st.get("counts") or {})        # 1.18.0 (Twitch panel): how many streams each viewer was first in
     counts[login] = int(counts.get(login) or 0) + 1
     names = dict(st.get("names") or {})          # and the name they show with
     names[login] = str(user or login)[:40]
-    return {"stream": stream_id, "winner": login, "user": user, "streak": streak, "at": now, "peaks": peaks, "counts": counts, "names": names}, streak
+    new = {"stream": stream_id, "winner": login, "user": user, "streak": streak, "at": now, "peaks": peaks, "counts": counts, "names": names, "prev": prev}
+    if same and st.get("retry"):
+        new.update(retry=st["retry"], out=list(st.get("out") or []))
+    return new, streak
+
+
+def retry(state: dict, stream_id, now: float = 0.0):
+    """1.22.2: another chance (the winner cheated): this stream's win is taken back, with its streak, best streak and count,
+    they can't win again this stream, and the first minutes start over. None when nobody has won this stream."""
+    st = dict(state or {})
+    login = st.get("winner")
+    if not login or not stream_id or st.get("stream") != stream_id:
+        return None
+    peaks, counts, prev = dict(st.get("peaks") or {}), dict(st.get("counts") or {}), st.get("prev")
+    counts[login] = int(counts.get(login) or 0) - 1
+    if counts[login] <= 0:
+        counts.pop(login)
+    n = int(st.get("streak") or 0)
+    if isinstance(prev, dict):
+        base, peak = {k: prev.get(k) for k in ("winner", "user", "streak")}, int(prev.get("peak") or 0)
+    else:                        # a win from before 1.22.2: who was first before them isn't known any more
+        base = {"winner": login, "user": st.get("user"), "streak": n - 1} if n > 1 else {}
+        peak = int(peaks.get(login) or 0)
+        if peak == n:
+            peak = max(n - 1, 1 if login in counts else 0)
+    if peak > 0:
+        peaks[login] = peak
+    else:
+        peaks.pop(login, None)
+    return {"stream": stream_id, "winner": "", "user": "", "streak": 0, "at": 0, "peaks": peaks, "counts": counts,
+            "names": dict(st.get("names") or {}), "retry": now, "out": list(dict.fromkeys(list(st.get("out") or []) + [login])), "base": base}
+
+
+def late(state: dict, stream_id, window_min: int, elapsed: float, now: float) -> bool:
+    """The first minutes are over. After "another chance" they count from that moment, not from the stream's start."""
+    st = state or {}
+    if st.get("stream") == stream_id and st.get("retry"):
+        elapsed = now - float(st["retry"])
+    return bool(window_min) and elapsed > window_min * 60
 
 
 def missed(state: dict, stream_id) -> dict:

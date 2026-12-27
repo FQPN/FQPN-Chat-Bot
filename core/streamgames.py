@@ -45,6 +45,8 @@ def tick(store, info, now=None) -> None:
             else:
                 cur = {"started": started, "games": {}, "seen": int(now)}
             changed = True
+        if not cur.get("since"):
+            cur["since"] = int(cur.get("started") or now)       # 1.22.2: $(categorytime) (the stream's start until a switch)
         step = min(MAX_STEP, max(0.0, now - float(cur.get("seen") or now)))
         last = _clean(cur.get("game"))
         if last and step:
@@ -55,6 +57,8 @@ def tick(store, info, now=None) -> None:
         if game:
             cur.setdefault("games", {}).setdefault(game, 0)
         if game != last:
+            if last:                                # 1.22.2: a real switch: $(categorytime) starts again
+                cur["since"] = int(now)
             cur["game"] = game
             changed = True
         cur["seen"] = int(now)
@@ -88,3 +92,15 @@ def text(store, live: bool, lang: str = "en", every: bool = False) -> str:
     if every:
         return ("، " if lang == "ar" else ", ").join(names[:6])
     return names[0]
+
+
+def category_seconds(store, live: bool, now=None):
+    """1.22.2 $(categorytime): how long you've been in the current game since you switched to it this stream (the
+    stream's start if you never switched). None = offline or not known yet."""
+    if not live:
+        return None
+    now = time.time() if now is None else now
+    cur = (store.get(SECTION) or {}).get("cur")
+    if not isinstance(cur, dict) or not cur.get("since"):
+        return None
+    return max(0.0, now - float(cur["since"]))

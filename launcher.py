@@ -94,6 +94,32 @@ def wake_existing(port, timeout: float = 3.0) -> str:
         return ""
 
 
+def local_api(home: Path, path: str, body=None, timeout: float = 4.0):
+    """1.22.2: asks this app's own dashboard (the tray icon's Pause / Restart). None = it couldn't be reached."""
+    port = read_port(home)
+    if not port:
+        return None
+    import urllib.request
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method="POST" if body is not None else "GET",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except Exception:
+        return None
+
+
+TRAY_TEXT = {   # 1.22.2: the tray menu in the app's language
+    "en": {"open": "Open FQPN's Chat Bot", "restart": "Restart the bot", "pause": "Pause the bot", "resume": "Resume the bot",
+           "quit": "Quit", "restarting": "The bot is restarting…", "paused": "The bot is paused: it won't reply or send timers.",
+           "resumed": "The bot is active again.", "noapp": "The bot isn't ready yet. Try again in a moment."},
+    "ar": {"open": "افتح FQPN's Chat Bot", "restart": "أعد تشغيل البوت", "pause": "أوقف البوت مؤقتًا", "resume": "شغّل البوت",
+           "quit": "إغلاق", "restarting": "البوت يعيد التشغيل…", "paused": "البوت متوقف مؤقتًا: ما يرد ولا يرسل المؤقتات.",
+           "resumed": "البوت رجع يشتغل.", "noapp": "البوت مو جاهز للحين. جرّب بعد شوي."},
+}
+
+
 def _allow_foreground() -> None:
     """Lets the copy that is already running come to the front when asked (Windows normally forbids that)."""
     if sys.platform == "win32":
@@ -381,9 +407,16 @@ class Shell:
         try:
             import pystray
             image = tray_image(self.resources)
+            self.tray_state = {"paused": False, "lang": "en"}
+            tx = lambda k: TRAY_TEXT.get(self.tray_state.get("lang"), TRAY_TEXT["en"])[k]
             menu = pystray.Menu(
-                pystray.MenuItem("Open FQPN's Chat Bot", lambda icon, item: self.show(), default=True),
-                pystray.MenuItem("Quit", lambda icon, item: self.quit()),
+                pystray.MenuItem(lambda item: tx("open"), lambda icon, item: self.show(), default=True),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(lambda item: tx("restart"), lambda icon, item: self.tray_restart()),     # 1.22.2
+                pystray.MenuItem(lambda item: tx("resume") if self.tray_state.get("paused") else tx("pause"),
+                                 lambda icon, item: self.tray_pause()),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(lambda item: tx("quit"), lambda icon, item: self.quit()),
             )
             icon = pystray.Icon("FQPNsChatBot", image, "FQPN's Chat Bot", menu)
             icon.run_detached()
@@ -392,6 +425,7 @@ class Shell:
             desktop.caps["tray"] = True
             desktop.caps["notify"] = True
             desktop.quit_app = self.quit
+            threading.Thread(target=self._tray_watch, daemon=True).start()
         except ImportError:
             self.icon = None
             log.warning("No tray icon: pystray or Pillow is not installed (pip install -r requirements.txt)")
@@ -402,6 +436,56 @@ class Shell:
             log.exception("The tray icon could not start; the app works without it")
             if started_hidden:
                 self.show()      # never leave the user with a window nobody can open
+
+    # ---------- 1.22.2: Restart / Pause from the tray ----------
+
+    def _tray_say(self, key: str) -> None:
+        try:
+            if self.icon is not None:
+                self.icon.notify(TRAY_TEXT.get(self.tray_state.get("lang"), TRAY_TEXT["en"])[key], "FQPN's Chat Bot")
+        except Exception:
+            pass
+
+    def _tray_refresh(self) -> bool:
+        st = local_api(self.home, "/api/tray")
+        if not st:
+            return False
+        new = {"paused": bool(st.get("paused")), "lang": "ar" if st.get("lang") == "ar" else "en"}
+        if new != self.tray_state:
+            self.tray_state = new
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
+        return True
+
+    def _tray_watch(self) -> None:
+        """Keeps the menu's words and the Pause/Resume item in step with the app (also when you pause on the page)."""
+        while not self.quitting:
+            try:
+                self._tray_refresh()
+            except Exception:
+                log.exception("The tray menu couldn't check the app")
+            time.sleep(5)
+
+    def tray_restart(self) -> None:
+        def go():
+            if local_api(self.home, "/api/restart", {}) is None:
+                self._tray_say("noapp")
+                return
+            self._tray_say("restarting")
+        threading.Thread(target=go, daemon=True).start()
+
+    def tray_pause(self) -> None:
+        def go():
+            want = not self.tray_state.get("paused")
+            st = local_api(self.home, "/api/tray", {"pause": want})
+            if st is None:
+                self._tray_say("noapp")
+                return
+            self._tray_refresh()
+            self._tray_say("paused" if st.get("paused") else "resumed")
+        threading.Thread(target=go, daemon=True).start()
 
     def shutdown(self):
         try:

@@ -139,13 +139,13 @@ def order(store) -> list:
     """1.17.0: the overlays in the order they were switched on ("first" = First in chat, "c:<name>" = a counter): the ones
     without a place stack in this order, so a new one goes at the bottom. (Before this was kept: First in chat first.)"""
     saved = [k for k in ((store.get("counter_overlay") or {}).get("order") or []) if isinstance(k, str)]
-    want = (["first"] if first_on(store) else []) + ["c:" + n for n in _shown(store)]
+    want = (["first"] if first_on(store) else []) + ["c:" + n for n in _shown(store)] + (["latest"] if (store.get("latest") or {}).get("on") is True else [])   # 1.22.2: + Latest events
     out = [k for k in saved if k in want]
     return out + [k for k in want if k not in out]
 
 
 def _set_order(store, keys: list) -> None:
-    store.save("counter_overlay", dict(store.get("counter_overlay") or {}, order=list(dict.fromkeys(keys))[:MAX_ON_STREAM + 1]))
+    store.save("counter_overlay", dict(store.get("counter_overlay") or {}, order=list(dict.fromkeys(keys))[:MAX_ON_STREAM + 2]))
 
 
 def first_on(store) -> bool:

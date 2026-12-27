@@ -17,8 +17,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
-from . import pinfirst
-from .bot import ANNOUNCE, TwitchBot
+from . import pinfirst, pointsgames
+from .bot import ANNOUNCE, TwitchBot, user_level
 
 log = logging.getLogger("twitchbot.testchat")
 ROLES = ("viewer", "subscriber", "vip", "moderator", "broadcaster")
@@ -213,6 +213,8 @@ class SimBot(TwitchBot):
         for t in list(self._greet_tasks) + ([self._round_task] if self._round_task else []):
             t.cancel()
         self.round = None
+        pointsgames.games_of(self).bombs.clear()      # 1.22.2: a bomb that waits here is cancelled
+        self._points_games = None
         self.lines.clear()
         self.store.mem.clear()
         self._cooldowns.clear()
@@ -240,6 +242,21 @@ class SimBot(TwitchBot):
         elif method == "POST" and path == "moderation/bans":
             d = (body or {}).get("data") or {}
             self.note("timeout", s=int(d.get("duration") or 0))
+        return True
+
+    async def _in_chat_now(self):
+        """1.22.2 «صيد؟»: who can be caught here: the real viewers when the bot is connected, and three pretend ones."""
+        out = list(await self.live._in_chat_now() or []) if self.live is not None else []
+        for name, role in (("Sara", "viewer"), ("Khalid", "viewer"), ("Fahad", "vip")):
+            c = self.chatter(name, role)
+            pointsgames.games_of(self).note(c, user_level(c))
+            out.append((c.id, c.name, c.display_name))
+        return out
+
+    async def _unpin(self, message_id: str) -> bool:      # 1.22.2: another chance: only here, never the real pin on Twitch
+        for ln in self.lines:
+            if f"t{ln.get('id')}" == message_id:
+                ln["pinned"] = False
         return True
 
     async def _pin(self, message_id: str, seconds: int) -> bool:

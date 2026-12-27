@@ -22,6 +22,7 @@ DEFAULTS = {
     "on": False,
     "kind": "soldiers",         # 1.20.0: who drops onto the stream: soldiers | bears | bags (same commands, same rules; bags never bleed)
                                 # 1.22.0: + cats | ducks | skeletons (skeletons never bleed and climb out of a grave)
+                                # 1.22.2: + rabbits | polars (polar bears)
     "cmd_spawn": "!spawn", "cmd_attack": "!attack", "cmd_protect": "!protect",
     "cmd_dance": "!dance", "cmd_eat": "!eat", "cmd_walkaway": "!walkaway",     # 1.20.0
     "cmd_help": "!arena",       # 1.20.0: the bot answers in chat with every Arena command
@@ -36,13 +37,14 @@ DEFAULTS = {
     "speed": 100,               # 1.20.0: how fast they walk, percent (50 slow ... 200 fast)
     "names": True,
     "blood": True,
+    "bloody": False,            # 1.22.2: every knockout makes the fighter bloodier (six and it is soaked), puddles and prints on the ground; also for bags and skeletons
     "ground": 100,              # 1.19.1: where the soldiers stand, % from the top of the overlay (100 = the bottom edge)
     "left": 0,                  # 1.19.1: the stretch they walk, % of the width (left edge ... right edge)
     "right": 100,
 }
-CHOICES = {"who": ("everyone", "sub", "vip", "mod"), "grow": ("off", "little", "lot"), "kind": ("soldiers", "bears", "bags", "cats", "ducks", "skeletons")}
+CHOICES = {"who": ("everyone", "sub", "vip", "mod"), "grow": ("off", "little", "lot"), "kind": ("soldiers", "bears", "bags", "cats", "ducks", "skeletons", "rabbits", "polars")}
 RANGES = {"eat_wait": (30, 900), "speed": (50, 200), "cooldown": (0, 10), "max": (5, 40), "size": (50, 200), "idle": (0, 180), "ground": (10, 100), "left": (0, 80), "right": (20, 100)}
-BOOLS = ("on", "crown", "names", "blood")
+BOOLS = ("on", "crown", "names", "blood", "bloody")
 CMDS = ("cmd_spawn", "cmd_attack", "cmd_protect", "cmd_dance", "cmd_eat", "cmd_walkaway", "cmd_help")
 HELP_WAIT = 30                  # seconds between two command lists in chat (for the whole channel)
 # 1.20.0: what one bite of pizza gives (weights). ULTRA KILL is its own 1 in ULTRA_ODDS roll on top: it knocks out everyone else.
@@ -222,21 +224,21 @@ class Arena:
     def help_text(cfg: dict, lang: str = "en") -> str:
         """1.20.0: the line the bot says for !arena: every Arena command (the first word of each), for this kind of character."""
         first = lambda k: (words(cfg.get(k)) or [DEFAULTS[k]])[0]
-        kind = cfg.get("kind") if cfg.get("kind") in ("bears", "bags", "cats", "ducks", "skeletons") else "soldiers"
+        kind = cfg.get("kind") if cfg.get("kind") in CHOICES["kind"] else "soldiers"
         if lang == "ar":
             head = {"soldiers": "⚔️ جنود الشات", "bears": "🐻 دببة الشات", "bags": "🛍️ أكياس الشات", "cats": "🐱 قطط الشات",
-                    "ducks": "🦆 بط الشات", "skeletons": "💀 هياكل الشات"}[kind]
+                    "ducks": "🦆 بط الشات", "skeletons": "💀 هياكل الشات", "rabbits": "🐰 أرانب الشات", "polars": "🐻‍❄️ دببة الشات القطبية"}[kind]
             arm = {"soldiers": "للدرع", "bears": "لسترة الخشب", "bags": "لتغليف الفقاعات", "cats": "لعلبة التونة",
-                   "ducks": "للعوامة", "skeletons": "للسطل والدرع"}[kind]
+                   "ducks": "للعوامة", "skeletons": "للسطل والدرع", "rabbits": "لورق الملفوف", "polars": "للترس"}[kind]
             parts = [(first("cmd_spawn"), "للدخول"), (first("cmd_attack"), "للهجوم"), (first("cmd_protect"), arm),
                      (first("cmd_dance"), "للرقص"), (first("cmd_eat"), "لقوة عشوائية"), (first("cmd_walkaway"), "للمغادرة")]
         else:
             head = {"soldiers": "⚔️ Chat soldiers", "bears": "🐻 Chat bears", "bags": "🛍️ Chat bags", "cats": "🐱 Chat cats",
-                    "ducks": "🦆 Chat ducks", "skeletons": "💀 Chat skeletons"}[kind]
+                    "ducks": "🦆 Chat ducks", "skeletons": "💀 Chat skeletons", "rabbits": "🐰 Chat rabbits", "polars": "🐻‍❄️ Chat polar bears"}[kind]
             arm = {"soldiers": "for armor", "bears": "for a wooden vest", "bags": "for bubble wrap", "cats": "for a tuna can",
-                   "ducks": "for a swim ring", "skeletons": "for a bucket and shield"}[kind]
+                   "ducks": "for a swim ring", "skeletons": "for a bucket and shield", "rabbits": "for cabbage armor", "polars": "for a shield"}[kind]
             hit = {"soldiers": "to fight", "bears": "to scratch", "bags": "to swing your bat", "cats": "to slap with your fish",
-                   "ducks": "to swing your hammer", "skeletons": "to smash"}[kind]
+                   "ducks": "to swing your hammer", "skeletons": "to smash", "rabbits": "to swing your carrot", "polars": "to swing your cane"}[kind]
             parts = [(first("cmd_spawn"), "to join"), (first("cmd_attack"), hit), (first("cmd_protect"), arm),
                      (first("cmd_dance"), "to dance"), (first("cmd_eat"), "for a random power-up"), (first("cmd_walkaway"), "to leave")]
         return head + ": " + " · ".join(f"{c} {w}" for c, w in parts)
