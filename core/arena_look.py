@@ -624,7 +624,7 @@ function rabbit(R, P) {
 
 /* ---------------------------------------------------------------- POLAR BEAR in a farwa */
 const PWH = '#eceae4';
-/* each look is a Gulf dress. b = the thobe, c/t/l = the cloak, its trim and its lining (none: the thobe alone), hat: sh = ghutra or shemagh with an agal, tu = wrapped, fl = flower crown */
+/* each look is a Gulf dress. b = the thobe, c/t/l = the cloak, its trim and its lining (none: the thobe alone), hat: sh = ghutra or shemagh with an agal, tu = wrapped, nq = headscarf and niqab (1.22.3: the women's looks: em = the dress's embroidery, bt = a gold or dark battoulah over the veil) */
 const FAR = [
   { n: 'Saudi', b: '#f3f1ec', c: '#4d301b', t: '#e0aa3e', l: '#2c1a0e', gold: 1, hat: 'sh', p: '#c0202e', neck: 'collar' },
   { n: 'Kuwait', b: '#f3f1ec', c: '#b8935c', t: '#d9a63e', l: '#7a5c34', gold: 1, hat: 'sh', neck: 'one' },
@@ -632,8 +632,13 @@ const FAR = [
   { n: 'Qatar', b: '#f6f5f1', c: '#1f2026', t: '#e0aa3e', l: '#111116', gold: 1, hat: 'sh', cobra: 1, neck: 'collar' },
   { n: 'Bahrain', b: '#b9cbdc', hat: 'sh', p: '#c0202e', up: 1, neck: 'one' },
   { n: 'Oman', b: '#b8a6d6', hat: 'tu', w: '#f1e7d3', p: '#6d3a8a', p2: '#d08a2e', neck: 'short', dag: 1 },
-  { n: 'Asir', b: '#2a2a33', c: '#24242b', t: '#e0aa3e', l: '#14141a', gold: 1, hat: 'fl', futa: 1, dag: 2 },
-  { n: 'Winter farwa', b: '#f3f1ec', c: '#7b4a22', t: '#a8693a', l: '#4a2410', hat: 'sh', p: '#1d1d24', scarf: 1, neck: 'one' }];
+  { n: 'Winter farwa', b: '#f3f1ec', c: '#7b4a22', t: '#a8693a', l: '#4a2410', hat: 'sh', p: '#1d1d24', scarf: 1, neck: 'one' },
+  { n: 'Saudi abaya', b: '#1b1b22', c: '#17171d', t: '#d9a441', l: '#0f0f14', gold: 1, hat: 'nq', v: '#1c1c23', em: '#d9a441', e: '#8a5a2a' },
+  { n: 'Kuwait abaya', b: '#0f6b4f', c: '#191a20', t: '#c9ced8', l: '#0f0f14', gold: 1, hat: 'nq', v: '#20212a', em: '#e6d28a', e: '#5f8f4a' },
+  { n: 'UAE abaya', b: '#1f7f93', c: '#17171d', t: '#d9a441', l: '#0f0f14', gold: 1, hat: 'nq', v: '#1c1c23', em: '#f0d48a', bt: '#d99a2b', e: '#8a5a2a' },
+  { n: 'Qatar abaya', b: '#7a1738', c: '#1b181d', t: '#b03a5c', l: '#120d10', gold: 1, hat: 'nq', v: '#211c22', em: '#e9c9d2', bt: '#3a2a52', e: '#6b4a2a' },
+  { n: 'Bahrain abaya', b: '#c0202e', c: '#17171d', t: '#e0aa3e', l: '#0f0f14', gold: 1, hat: 'nq', v: '#1c1c23', em: '#f2c14e', coin: 1, e: '#4f8fb0' },
+  { n: 'Oman abaya', b: '#6d3a8a', c: '#1c1826', t: '#e8892e', l: '#120f1a', gold: 1, hat: 'nq', v: '#e2742a', p: '#6d1f5a', p2: '#ffd27a', em: '#ffd27a', bt: '#2b2150', e: '#7a5a2a' }];
 const pats = new Map();
 /* the woven net of a shemagh, bent with the cloth: small hooked checks joined by threads */
 function hound(x0, y0, x1, y1, s) {
@@ -667,6 +672,18 @@ function dagger(R, gold) {
   R.add('M6 -42L5 -49C1 -51 1 -56 4 -57L15 -58C18 -57 18 -52 14.6 -50L14.4 -42.6Z', '#6b3d1c', { sh: 1.8, hi: .8, ao: 1, in: [['M6 -45L15 -46M3 -53.6L16 -54.6', m, 1, 1.3]] });
   R.pop().pop().pop();
 }
+/* 1.22.3: the headscarf and the niqab: the veil hangs from the bridge of the nose, the scarf goes over it and frames the eyes */
+function niqab(R, L, sw, open, tw) {
+  const v = L.v, dkk = L.p ? .42 : .7, X = -31 - sw, br = Math.sin(tw * 1.7) * .5 + open * 2.6, pr = L.p ? [[drops(-44, -44, 40, 54, 10.5, 0), L.p, .85], [drops(-44, -44, 40, 54, 10.5, 1), L.p2, .95]] : [], sd = (d, w = 2.4) => [d, '#0b0b1a', dkk, w], hl = (d, w = 1) => [d, lt(v, .5), .5, w];
+  R.add('M8 -32C27 -27 38.4 -12 37 5C36.4 12 34.6 17 31 20L27 4C31.6 -2 30.6 -9.6 22 -15Z', v, { sh: 3, hi: .4, ao: 1, in: [...pr, ['M23 -14.6C30.6 -9.6 32.4 -3 29.4 2.6', L.t, .95, 1.6]] });
+  R.add(`M-10 -2.4C-2 1.4 6 1.6 11.6 -1.4C14 -3.2 18 -2.8 21 -1.4C25 0 28 -.6 30.4 -2C${35 + br} 2 ${36 + br} 8 ${33 + br * .7} 13C${34 + sw * .3} 22 ${31 + sw * .6} 31 ${25 + sw * .8} 37C13 43.6 -4 43 -13 37C-15 24 -14 10 -10 -2.4Z`, lt(v, .05), { sh: 6, rim: 1, hi: .5, ao: 1, bl: gore(-4, 4, 34, 28, 8, 249, 2.4, 5.2, 1), in: [...pr, sd(`M6 8C5 18 3 28 2 41M20 14C20 24 18 32 16 40M29 13C29 22 27 30 24 37`), hl(`M9 7C8.6 18 7 28 6 40M31 9C31 14 30.4 18 30 22`), [`M-9 -.6C-2 3 6 3.2 12 .2C14.6 -1.4 18 -1 21 .4C25 1.8 28 1.2 31 -.2`, L.t, .95, 1.3], [`M${25 + sw * .8} 34.6C13 41 -4 40.4 -13 34.6`, L.t, .9, 1.5]] });
+  R.add(`M27.6 -11.6C26 -24 15 -34.4 1 -35C-17 -35.6 -29.6 -22 -30.4 -5C-31 10 ${X - 3} 26 ${X} 40C-24 46 -14 47 -5 44C-4 34 -10 22 -11.6 10C-12 2 -10.4 -5 -6 -8.6C2 -13.4 16 -14.6 27.6 -11.6Z`, v, { sh: 6, rim: 1, hi: .55, bl: gore(-28, -26, 40, 60, 7, 267, 2.6, 5.4, 1), in: [...pr, sd('M-22 -10C-27 6 -23 24 -27 43M-15 -10C-20 6 -14 24 -16 45M-20 -23C-10 -31 6 -33 20 -23'), hl('M-24 -14C-28 4 -26 22 -29 40M-12 -31C-2 -35 10 -33 18 -27M-17 -12C-20 4 -15 22 -17 40', 1.1), ['M28 -13.2C16 -16.2 2 -15 -6.6 -10C-11.6 -6 -13.6 2 -13 10C-11.6 22 -5.6 34 -6.6 44', L.t, .95, 1.4]] });
+  if (L.coin) { let d = '', q = ''; for (let i = 0; i < 7; i++) { const t = i / 6, x = -4 + t * 29, y = -14.6 - Math.sin(t * 2.6) * 2.6 + t * 1.4; d += ell(x, y, 1.9); q += ell(x, y, .8) } R.add(d, '#efae2e', { sh: .9, hi: .9, mat: 'gold', in: [[q, '#8a5a12', .8, .7]] }) }
+  /* the battoulah: a stiff brow, a ridge down the nose and two wings under the eyes */
+  if (L.bt) { const g = L.bt == '#d99a2b', o = { sh: 1.8, hi: .8, ao: 1, mat: g ? 'gold' : 'silk' }, ed = g ? '#fff0b8' : L.t;
+    R.add(`M-6 .4C0 3 6 2.6 9.6 -.6L10.8 -10L15 -10.4L16 -1.6C20 1.4 26 1 30.6 -2.4C33 2 32.6 8 30 11.6C25 11.4 20 12.4 15.6 17C10 12.6 2 11.6 -4.4 10.6C-6.4 7 -7 3.4 -6 .4Z`, L.bt, { ...o, bl: gore(-2, 2, 30, 10, 4, 269, 1.8, 3.6, .5), in: [['M13 -9L14.6 15', dk(L.bt, .45), .8, 1.5], ['M12 -9L13.4 13', lt(L.bt, .5), .8, .8], ['M-5 1.6C0 4.2 7 3.8 10.4 .2M16.4 -.6C20 2.6 26 2.4 31 -1', ed, .9, .9], ['M-4 9.4C2 10.4 10 11.4 15.6 15.4C20 11 25 10.2 30 10.2', ed, .8, .9]] });
+    R.add('M-7.4 -8.4C2 -14 16 -15.4 27.6 -12.4L28 -9.4C17 -12 4 -10.8 -6.4 -5.4Z', L.bt, { ...o, in: [['M-6 -7.4C4 -12.4 16 -13.6 27.4 -11', ed, .9, .9]] }) }
+}
 function polar(R, P) {
   const L = FAR[P.look % FAR.length], B = base(P, 11), a = P.a, col = P.col, sw = Math.sin(P.t * 1.7 + (P.sd || 0)) * 1.6 + P.w * Math.sin(P.ph) * 4, claw = '#4a4038', kick = P.w * 5 + Math.max(0, B.lean) * .35;
   const wool = c => [fur(90, -48, -84, 44, -6, 3.2, 27), dk(c, .4), .32, .6];
@@ -693,15 +710,15 @@ const e = C[17]; R.push(e[0], e[1], e[2] / D2R).add(`M-3 ${-e[3] - 1.4}Q0 ${-e[3
   paw(f[0], f[1], P.d ? 170 : -10, .16); sl(17, -64, far[0], far[1], -5, 25, 21, .3);
   /* the thobe */
   const T = L.b, td = dk(T, .3), tp = L.c ? `M-22 -78C-32 -56 -32 -30 ${-27 - sw * .6} -10C-10 -5 14 -5 ${30 + sw * .6} -10C36 -32 35 -60 22 -80C8 -88 -10 -87 -22 -78Z` : `M-24 -80C-38 -60 -39 -32 ${-39 - sw - kick * .7} -8C-14 -2 14 -2 ${35 + sw * .6} -8C38 -32 36 -60 22 -80C8 -88 -10 -87 -24 -80Z`;
-  R.add(tp, T, { sh: 8, body: 1, rim: !L.c, warm: '#28305a', bl: gore(-14, -76, 42, 60, 10, 229, 2.8, 6.4), in: [...(L.futa ? [] : [['M12 -84C15 -66 15 -56 14 -46', td, .9, 1.2]]), [`M-10 -40C-13 -28 -14 -18 -15 -6M4 -40C3 -26 3 -16 2 -5M20 -42C22 -28 23 -18 23 -6`, dk(T, .42), .55, 1.7], ...(L.c ? [] : [[`M-22 -56C-28 -40 -29 -22 ${-30 - sw} -8M-14 -66C-6 -60 4 -60 10 -64`, dk(T, .42), .45, 1.7]]), [L.c ? 'M-30 -13C-10 -8 14 -8 34 -13' : 'M-44 -12C-14 -5 14 -5 42 -12', td, .7, .9]] });
+  R.add(tp, T, { sh: 8, body: 1, rim: !L.c, warm: '#28305a', bl: gore(-14, -76, 42, 60, 10, 229, 2.8, 6.4), in: [...(L.em ? [] : [['M12 -84C15 -66 15 -56 14 -46', td, .9, 1.2]]), [`M-10 -40C-13 -28 -14 -18 -15 -6M4 -40C3 -26 3 -16 2 -5M20 -42C22 -28 23 -18 23 -6`, dk(T, .42), .55, 1.7], ...(L.c ? [] : [[`M-22 -56C-28 -40 -29 -22 ${-30 - sw} -8M-14 -66C-6 -60 4 -60 10 -64`, dk(T, .42), .45, 1.7]]), [L.c ? 'M-30 -13C-10 -8 14 -8 34 -13' : 'M-44 -12C-14 -5 14 -5 42 -12', td, .7, .9]] });
   if (L.neck == 'collar') R.add('M2 -79C8 -72 18 -71 25 -77L25 -70C18 -64 9 -64 3 -70Z', lt(T, .35), { sh: 1.4, ao: 1, in: [['M14 -73V-64', td, .9, 1.1]] }).add(ell(14.6, -61, 1.4) + ell(14.8, -54, 1.4) + ell(14.6, -47, 1.4), '#8f94a6', { sh: 0, no: 1, nl: 1 });
   else if (L.neck == 'one') R.add('M3 -78C9 -72 18 -72 25 -77L25 -72C18 -67 9 -67 3 -73Z', lt(T, .3), { sh: 1.2, ao: 1 }).add(ell(14.6, -66, 1.6), '#8f94a6', { sh: 0, no: 1, nl: 1 });
   else if (L.neck) { const lg = L.neck == 'long', x = lg ? 15 : 19, y = lg ? -45 : -60, w = sw * (lg ? 1.3 : .6), tc = lg ? '#b98d4a' : '#6a3f8f';
     if (!lg) R.add('M4 -77C10 -68 20 -68 26 -76L27 -71C20 -62 9 -62 3 -72Z', tc, { sh: 1, no: 1, nl: 1, in: [['M4 -74C10 -65 20 -65 27 -73', '#e8c26a', 1, 1]] });
     R.line(`M${x} -72C${x + .6} ${(y - 72) / 2} ${x + w * .4} ${y - 4} ${x + w} ${y}`, tc, lg ? 2.2 : 1.8).add(ell(x + w, y, 2.6), lt(tc, .25), { sh: .8, ao: 1 }).add(`M${x + w - 2} ${y + 2}L${x + w * 1.4 - 3.4} ${y + 12}L${x + w * 1.4 + 3.4} ${y + 12}L${x + w + 2} ${y + 2}Z`, tc, { sh: 1, ao: 1, in: [[`M${x + w} ${y + 3}L${x + w * 1.4} ${y + 12}`, dk(tc, .5), .8, .8]] }) }
-  /* Asir's striped wrap */
-  if (L.futa) R.add(`M-30 -42C-10 -34 16 -34 34 -43C35 -30 34 -18 ${31 + sw * .6} -11C14 -6 -10 -6 ${-28 - sw * .6} -11C-31 -22 -31 -32 -30 -42Z`, '#d9a02c', { sh: 6, ao: 1, bl: gore(-14, -38, 40, 26, 7, 259, 2.6, 5.6), in: [['M-22 -44C-24 -30 -24 -18 -23 -4M-8 -42C-9 -28 -9 -16 -9 -2M6 -42C6 -28 6 -16 6 -2M20 -44C21 -30 21 -18 21 -4', '#8e1f27', 1, 5.4], ['M-15 -42C-16 -28 -16 -16 -16 -2M-1 -42C-1.4 -28 -1.4 -16 -1.4 -2M13 -42C13.6 -28 13.6 -16 13.4 -2M27 -44C28 -30 28 -18 27 -4', '#1d4a3a', 1, 2.2], ['M-34 -15C-10 -9 14 -9 36 -15', '#1d1d24', .9, 2.4]] });
-  if (L.dag) dagger(R, L.dag == 2);
+  if (L.em) { let d = '', q = ''; for (let i = 0; i < 5; i++) { const y = -41 + i * 6, x = 7 + sw * i * .06; d += `M${x} ${y - 3.2}L${x + 3} ${y}L${x} ${y + 3.2}L${x - 3} ${y}Z`; q += ell(x - 6.6, y + 3, .9) + ell(x + 6.6, y + 3, .9) } for (let i = 0; i < 9; i++) d += ell(-20 + i * 6.2, -13.4 + Math.sin(i / 8 * 3.14) * 3.4, 1.5);
+    R.add(d, L.em, { sh: .5, hi: .4, no: 1, nl: 1 }).add(q, L.em, { sh: 0, no: 1, nl: 1 }) }
+  if (L.dag) dagger(R);
   /* the coat's fronts, its fur edge and its woven bands */
   /* the fur lining, turned out along both edges */
   if (L.c && !L.gold) { const X = -15 - sw * .7 - kick * .4, wv = (x0, y0, x1, y1, z) => { let q = ''; for (let i = 1; i <= 11; i++) { const t = i / 11, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t; q += `Q${x + z * 2.6} ${y - 4} ${x} ${y}` } return q };
@@ -709,9 +726,9 @@ const e = C[17]; R.push(e[0], e[1], e[2] / D2R).add(`M-3 ${-e[3] - 1.4}Q0 ${-e[3
     R.add(`M22 -82L14 -80${wv(14, -80, 17 + sw * .5, -6, -1)}L${27 + sw * .5} -4C29 -32 28 -60 22 -82Z`, lt(L.l, .06), { sh: 3, hi: .3, dim: .08, ao: 1, in: [[fur(50, 10, -82, 30, -4, 4.6, 39, 120), lt(L.l, .38), .55, .9]] }) }
   if (L.c) {
   const back = `M-25 -82C-41 -64 -46 -36 ${-48 - sw - kick} -8C${-38 - sw} -4 ${-24 - sw} -3 ${-15 - sw * .7 - kick * .4} -4C-12 -28 -9 -54 -2 -82C-10 -88 -19 -88 -25 -82Z`, bE = `M-2 -84C-9 -54 -12 -28 ${-15 - sw * .7 - kick * .4} -3`;
-  R.add(back, L.c, { sh: 7, rim: 1, hi: .3, ao: 1, bl: gore(-40, -74, 30, 62, 8, 235, 3, 6.6, 1), in: [...(L.gold ? [[`M-30 -66C-37 -46 -40 -26 ${-41 - sw - kick} -6M-20 -60C-26 -40 -28 -24 ${-28 - sw} -6`, dk(L.c, .5), .5, 2]] : [wool(L.c)]), [bE, L.t, 1, L.gold ? 8 : 11], [bE, dk(L.t, .4), .7, L.gold ? 4 : 7], [bE, L.t, 1, L.gold ? 2 : 4.6], ...(L.gold ? [] : [[`M-26 -80C-33 -56 -36 -34 ${-37 - sw - kick} -4`, L.t, .95, 3]]), [`M${-52 - sw - kick} -13C${-38 - sw} -9 ${-24 - sw} -8 ${-10 - sw} -9`, L.t, 1, 5], ...(L.gold ? [] : [[`M-34 -40L${-20 - sw} -9`, L.t, .85, 2.6]]), ...(L.gold ? [[bE, '#fff0b8', .85, 1.3], [`M${-52 - sw - kick} -13C${-38 - sw} -9 ${-24 - sw} -8 ${-10 - sw} -9`, '#fff0b8', .8, 1]] : [[bE, lt(L.t, .4), .5, .8]])] });
+  R.add(back, L.c, { sh: 7, rim: 1, hi: .3, ao: 1, bl: gore(-40, -74, 30, 62, 8, 235, 3, 6.6, 1), in: [...(L.gold ? [[`M-30 -66C-37 -46 -40 -26 ${-41 - sw - kick} -6M-20 -60C-26 -40 -28 -24 ${-28 - sw} -6`, dk(L.c, .5), .5, 2]] : [wool(L.c)]), [bE, L.t, 1, L.em ? 5 : L.gold ? 8 : 11], [bE, dk(L.t, .4), .7, L.em ? 2.6 : L.gold ? 4 : 7], [bE, L.t, 1, L.em ? 1.2 : L.gold ? 2 : 4.6], ...(L.gold ? [] : [[`M-26 -80C-33 -56 -36 -34 ${-37 - sw - kick} -4`, L.t, .95, 3]]), [`M${-52 - sw - kick} -13C${-38 - sw} -9 ${-24 - sw} -8 ${-10 - sw} -9`, L.t, 1, 5], ...(L.gold ? [] : [[`M-34 -40L${-20 - sw} -9`, L.t, .85, 2.6]]), ...(L.gold ? [[bE, '#fff0b8', .85, 1.3], [`M${-52 - sw - kick} -13C${-38 - sw} -9 ${-24 - sw} -8 ${-10 - sw} -9`, '#fff0b8', .8, 1]] : [[bE, lt(L.t, .4), .5, .8]])] });
   const fE = `M17 -84C27 -62 27 -32 ${25 + sw * .5} -4`;
-  R.add(`M17 -83C26 -62 27 -32 ${25 + sw * .5} -4C${30 + sw * .5} -4 ${36 + sw * .5} -6 ${39 + sw * .6} -9C41 -34 37 -64 25 -82Z`, L.c, { sh: 4, hi: .3, dim: .08, ao: 1, bl: gore(26, -70, 10, 56, 4, 237, 2.6, 5, 1), in: [...(L.gold ? [] : [wool(L.c)]), [fE, L.t, 1, 7], [fE, dk(L.t, .4), .6, 4], [`M20 -11C28 -9 34 -10 44 -14`, L.t, 1, 4.6], ...(L.gold ? [[fE, '#fff0b8', .85, 1.2]] : [])] });
+  R.add(`M17 -83C26 -62 27 -32 ${25 + sw * .5} -4C${30 + sw * .5} -4 ${36 + sw * .5} -6 ${39 + sw * .6} -9C41 -34 37 -64 25 -82Z`, L.c, { sh: 4, hi: .3, dim: .08, ao: 1, bl: gore(26, -70, 10, 56, 4, 237, 2.6, 5, 1), in: [...(L.gold ? [] : [wool(L.c)]), [fE, L.t, 1, L.em ? 4.4 : 7], [fE, dk(L.t, .4), .6, L.em ? 2.4 : 4], [`M20 -11C28 -9 34 -10 44 -14`, L.t, 1, 4.6], ...(L.gold ? [[fE, '#fff0b8', .85, 1.2]] : [])] });
   }
   if (P.arm) { const s = []; for (let i = 0; i < 12; i++) { const q = i / 12 * 6.283; s.push([ell(8 + Math.cos(q) * 18.6, -47 + Math.sin(q) * 20, 1.5), '#fff0b8']) }
     R.add(ell(8, -47, 24, 25.6), '#8a4f26', { sh: 6, hi: .6, ao: 1, bl: gore(-10, -66, 36, 38, 9, 233, 2.8, 6), in: [['M-14 -70V-24M-4 -74V-20M6 -74V-20M16 -74V-20M26 -70V-24', '#4b260f', .7, 1.3], [ell(8, -47, 11.6, 12.4), '#b98a3a', 1, 1.6], [ell(8, -47, 22, 23.4), '#efae2e', 1, 6.4], ...s] }).add(ell(8, -47, 7, 7.4), '#efae2e', { sh: 2.4, hi: .9, mat: 'gold', in: [[ell(8, -47, 3.6, 3.8), '#8a5a12', .7, 1]] }) }
@@ -727,15 +744,18 @@ const e = C[17]; R.push(e[0], e[1], e[2] / D2R).add(`M-3 ${-e[3] - 1.4}Q0 ${-e[3
     R.add(`M4 -26C-20 -30 -32 -12 -34 6C-36 24 ${X - 1} 34 ${X} ${Y}C-26 50 -6 50 7 38L8 6Z`, dk(gw, .1), { sh: 5, rim: 1, bl: gore(-32, 0, 34, 40, 5, 241, 2.6, 5, 1.5), in: [...ck(hound(-44, -30, 12, 54, 3.1), .85), [`M-20 -20C-27 0 -26 20 -29 46M-10 0C-15 16 -13 30 -17 48M0 10C-2 24 0 34 -4 46`, '#0b0b1a', L.p ? .4 : .26, 2.4], ...bd(`M${X - 4} 40.5C-26 46 -8 45 9 33`)] });
   }
   if (L.tail) { R.add(cloth(-22, -12, 44 + P.w * 5, 112 + sw * 2 + P.w * 24, 11, 20, 3, tw, .7), dk(L.w, .06), { sh: 3, rim: 1, bl: gore(-44, 0, 26, 26, 4, 243, 2.4, 4.6, 1.5), in: [['M-24 -8C-30 8 -34 20 -44 34M-18 -6C-24 10 -28 24 -36 38', '#0b0b1a', .22, 1.8]] }) }
-  if (L.hat == 'fl') R.add(ell(10, -23, 7), PWH, { sh: 2, dim: .14, in: [[ell(10.6, -22, 3.6), '#b98f86']] }).add(ell(-13, -21, 8.4), PWH, { sh: 3, rim: 1, in: [[ell(-12.4, -19.6, 4.6), '#b98f86']] });
   R.add('M-20 2C-22 4 -24 5 -26 5.6C-24 7 -23 8 -22 8.6C-23 11 -25 13 -27 14.4C-23 15 -20 15 -18 14.6C-18 17 -19 19 -21 21C-15 21 -11 19.6 -8 17.6C-4 19 6 19 12 17L22 12C25 4 24 -10 18 -17C10 -24 -6 -25 -14 -18C-20 -12 -22 -6 -20 2Z', PWH, { sh: 6, rim: 1, ao: 1, bl: gore(-16, -10, 34, 24, 8, 245, 2.4, 5.6, .5), in: [[fur(54, -22, -18, 20, 17, 3.6, 41, 120), dk(PWH, .36), .5, .62]] });
+  if (L.hat == 'nq') R.add('M9 -9C16 -10 26 -8 30 -4L30 2L8 2Z', PWH, { sh: 1.6, no: 1, nl: 1 });
+  else {
   if (open > .05) R.add(`M7 9C12 13 22 13 27 8C27 ${12 + open * 9} 20 ${16 + open * 10} 14 ${15 + open * 9}C9 ${14 + open * 6} 7 12 7 9Z`, '#d8d2c6', { sh: 2, in: [[`M8 8H28V${12 + open * 5}C22 ${15 + open * 7} 13 ${15 + open * 6} 9 10Z`, '#4a0f18'], [ell(18, 14 + open * 7, 6, 4), '#d4566a'], [`M12 ${16 + open * 6}L13.6 ${10 + open * 5}L15.6 ${16 + open * 6}ZM22 ${15 + open * 6}L23.4 ${9 + open * 5}L25 ${15 + open * 6}Z`, '#fff6e0']] });
   R.add('M4 3C7 -5 20 -8 28 -4C33 0 32 9 25 12C16 15 4 13 4 3Z', '#f8f4ea', { sh: 3.6, hi: .5, bl: gore(7, 1, 20, 10, 5, 247, 1.6, 3.4, 0, 5, .8), in: [[fur(20, 5, -4, 26, 10, 2, 51, 150), '#b4ada0', .6, .5], ['M11 11C18 11.6 23 8 25 2', '#6b6058', .9, 1.4], [ell(11, 7, .9) + ell(14, 9, .9) + ell(9, 10, .9), '#8a8178']] });
   R.add('M21 -5C24 -8 31 -7 32 -3C32 1 28 3.4 25.6 2.4C22 1 20 -2 21 -5Z', '#17141a', { sh: 1.4, hi: .9 });
   R.add(`M11.6 11.8L13.2 ${15 + open}L15 12Z`, '#fff6e0', { sh: 1, no: 1 });
-  eye(R, 6, -4.6, 4, 3.8, { lid: .32, sl: 1.8, lc: '#bdb8ae', iris: L.gold ? '#a8742a' : '#3f8fc4', blink: B.blink });
-  eye(R, 18.6, -6.2, 3.2, 3.5, { lid: .32, sl: -1.6, lc: '#bdb8ae', iris: L.gold ? '#a8742a' : '#3f8fc4', blink: B.blink, px: .3 });
+  }
+  eye(R, 6, -4.6, 4, 3.8, { lid: .32, sl: 1.8, lc: '#bdb8ae', iris: L.e || (L.gold ? '#a8742a' : '#3f8fc4'), blink: B.blink });
+  eye(R, 18.6, -6.2, 3.2, 3.5, { lid: .32, sl: -1.6, lc: '#bdb8ae', iris: L.e || (L.gold ? '#a8742a' : '#3f8fc4'), blink: B.blink, px: .3 });
   R.add('M-1 -11.4L11 -8L10.4 -5.6C6 -7.4 2 -8.6 -1.6 -8.8ZM15 -8.8L21.6 -11.4L21.6 -9L15.6 -6.4Z', '#77706a', { sh: 0, no: 1, nl: 1, hi: 0 });
+  if (L.hat == 'nq') R.add('M.6 -7.4C3 -10.4 8 -10.6 10.8 -7.4C8 -8.8 4 -8.6 .6 -7.4L-2.6 -9.6L-.4 -6.6ZM14.6 -8.4C17 -11.4 21 -11.4 23 -8.8L25.6 -10.6L23.6 -7.4C21 -9.6 17.6 -9.8 14.6 -8.4Z', '#1a1418', { sh: 0, no: 1, nl: 1, hi: 0 });
   if (L.hat == 'sh') {
     const top = 'C26 -24 15 -34.4 1 -35C-17 -35.6 -29.6 -22 -30.4 -5', X = -33 - sw, white = !L.p,
       face = L.cobra ? `M26 -13.4${top}C-34 4 ${-45 - sw} 16 ${-48 - sw} 31C-38 35 -26 27 -19 13C-15 3 -9 -8 -2 -11.6C7 -15 17 -15.6 26 -13.4Z`
@@ -753,18 +773,8 @@ const e = C[17]; R.push(e[0], e[1], e[2] / D2R).add(`M-3 ${-e[3] - 1.4}Q0 ${-e[3
     if (L.cobra) for (const [x, n] of [[-30, 0], [-26, 6]]) { const Q = x - 9 - sw * 1.5 - n * .3, Y = 44 - n; R.line(`M${x} -10C${x - 9} 4 ${Q + 1} 22 ${Q} ${Y}`, '#191920', 2.4).line(`M${x - .4} -9C${x - 9.4} 4 ${Q + .6} 22 ${Q - .4} ${Y}`, '#6b6b7a', .7, { no: 1, a: .8 }).add(`M${Q - 1.8} ${Y}L${Q - 4} ${Y + 11}L${Q + 4} ${Y + 11}L${Q + 1.8} ${Y}Z`, '#1c1c24', { sh: 1, in: [[`M${Q - 1.6} ${Y + 3}L${Q - 2.4} ${Y + 11}M${Q + .4} ${Y + 3}V${Y + 11}`, '#565664', .9, .8]] }).add(ell(Q, Y, 2.8), col, { sh: 1 }) }
     /* winter: the shemagh goes round the neck too */
     if (L.scarf) R.add('M-29 16C-16 24 6 26 22 15C27 17 28 24 25 28C10 38 -14 37 -31 28C-34 24 -33 18 -29 16Z', gw, { sh: 4.4, rim: 1, hi: .5, ao: 1, bl: gore(-20, 18, 40, 12, 4, 265, 2.2, 4.4, 1), in: [...ck(hound(-38, 10, 32, 42, 3.1), .92), ['M-30 21C-14 29 8 30 25 20M-26 26C-12 33 8 34 24 25', '#0b0b1a', .45, 2.2], ['M-28 19.6C-14 27 8 28 24 18', '#fff', .35, .9]] });
-  } else if (L.hat == 'fl') {
-    /* Asir: a thick crown of basil, marigolds, roses and jasmine */
-    const at = [[-25, -4, 4.6], [-21, -12.4, 5.4], [-12.6, -18.4, 6], [-2.4, -21, 6.2], [8, -20.6, 6], [17.4, -16.6, 5.2]], fc = ['#ff9d1e', '#e2453f', '#ffb21e', col, '#ff8a1e', '#fbe9c8'];
-    const lf = (x, y, a, z) => { const c = Math.cos(a), n = Math.sin(a), p = (u, v) => `${(x + (u * c - v * n) * z).toFixed(1)} ${(y + (u * n + v * c) * z).toFixed(1)}`; return `M${p(0, 0)}C${p(3, -4)} ${p(8, -4)} ${p(12, 0)}C${p(8, 4)} ${p(3, 4)} ${p(0, 0)}Z` };
-    let back = '', vein = '', fr = ''; at.forEach(([x, y], i) => { const o = Math.atan2(y + 2, x + 2); for (const q of [-.75, 0, .75]) { back += lf(x, y, o + q, 1.12); vein += `M${x} ${y}L${x + Math.cos(o + q) * 11} ${y + Math.sin(o + q) * 11}` } fr += lf(x, y, o + 2.5, .75) + lf(x, y, o - 2.5, .75) });
-    R.add(lf(-25, -2, 1.75, 1.25) + lf(-26, 0, 2.2, 1.3) + lf(-24, 2, 1.4, 1.1), '#2f7436', { sh: 1.6, rim: 1, in: [['M-25 -2L-28 12M-26 0L-35 12M-24 2L-22 15', '#174a22', .8, .9]] });
-    R.add(back, '#3a8a3e', { sh: 1.8, hi: .5, ao: 1, in: [[vein, '#174a22', .8, .9]] }).add(fr, '#57a84a', { sh: 1.2, hi: .4, ao: 1 });
-    at.forEach(([x, y, z], i) => { const ring = (n, rr, pr, o) => { let d = ''; for (let k = 0; k < n; k++) { const q = k / n * 6.283 + o; d += ell(x + Math.cos(q) * rr, y + Math.sin(q) * rr, pr) } return d }, f = fc[i];
-      R.add(ring(9, z * .72, z * .36, i) + ell(x, y, z * .7), f, { sh: .8, hi: .15, ao: 1, bl: i % 2 ? gore(x - 3, y - 3, 6, 6, 1, 263 + i, 2, 3.4, 2, 3, 0) : undefined, in: [[ring(9, z * .66, z * .3, i + .35), dk(f, .4), .5, .6]] }).add(ring(6, z * .34, z * .32, i + .5), lt(f, .1), { sh: .4, hi: .1, no: 1, nl: 1, in: [[ring(6, z * .34, z * .3, i + .5), dk(f, .45), .6, .6]] }).add(ell(x, y, z * .24), f == '#fbe9c8' ? '#e8a020' : dk(f, .4), { sh: .4, no: 1, nl: 1 }) });
-    let ja = '', jc = ''; for (const [x, y] of [[-24.6, -10], [-17, -18.6], [-7.6, -23], [3, -24], [13.4, -21.4], [-16.6, -11.4], [-6.6, -15.6], [3, -16], [13, -14]]) { for (let k = 0; k < 5; k++) ja += ell(x + Math.cos(k * 1.257) * 1.7, y + Math.sin(k * 1.257) * 1.7, 1.25); jc += ell(x, y, .9) }
-    R.add(ja, '#fffaf0', { sh: .5, hi: 0, no: 1, nl: 1 }).add(jc, '#f0b429', { sh: 0, no: 1, nl: 1 });
-  } else {
+  } else if (L.hat == 'nq') niqab(R, L, sw, open, tw);
+  else {
     /* a wrapped turban: the dome, then each turn of the cloth over the one before */
     const pr = L.p ? [[drops(-34, -46, 34, 6, 9.4, 0), L.p, .95], [drops(-34, -46, 34, 6, 9.4, 1), lt(L.p2, .35), 1], [drops(-34, -46, 34, 6, 9.4, 2), L.p2, 1]] : [],
       sel = d => L.p ? [[d, L.p, 1, 4.4], [d, L.p2, 1, 2.2], [d, L.w, 1, .8]] : [[d, '#c5c4c0', .55, 2.6], [d, '#fff', 1, 1.2]], cr = (d, a = .3) => [d, '#0b0b1a', L.p ? a : a * .8, 1.4];
@@ -773,12 +783,14 @@ const e = C[17]; R.push(e[0], e[1], e[2] / D2R).add(`M-3 ${-e[3] - 1.4}Q0 ${-e[3
     R.add('M-27 -25C-24 -34 -14 -37 -7 -35C8 -31 21 -23 28.4 -13.6C30 -9 27 -5.4 23 -7C13 -16 -3 -22.6 -17 -23C-22 -23 -26 -22 -27 -25Z', lt(L.w, .06), { sh: 3, rim: 1, ao: 1, hi: .5, in: [...pr, cr('M-22 -29C-8 -31 14 -23 26 -11M-18 -33C-4 -32 14 -25 27 -14'), ...sel('M-26 -23.6C-3 -23.4 13 -16.6 24 -6')] });
     R.add('M-27.4 -3.4C-33.6 -11 -30 -21 -19 -24C-5 -27.4 10 -25 19 -18C22 -15 21 -11.6 17.6 -11.4C8 -16.4 -4 -15.4 -12.6 -9C-17.6 -5 -23 -.6 -27.4 -3.4Z', lt(L.w, .12), { sh: 3.2, rim: 1, ao: 1, hi: .6, bl: gore(-22, -22, 40, 14, 7, 251, 2.2, 5, .8), in: [...pr, cr('M-28 -11C-18 -20 2 -22 18 -15M-25 -18C-12 -24 6 -23 17 -18'), ...sel('M-28.6 -2.4C-22 -1.4 -18 -5 -12.6 -9C-4 -15.4 8 -16.4 19 -10.4')] });
   }
-  if (P.champ) crown(R, 0, L.hat == 'fl' ? -28 : L.hat == 'sh' ? L.up ? -39 : -32 : -41, -4, 1.02);
+  if (P.champ) crown(R, 0, L.hat == 'sh' ? L.up ? -39 : -32 : L.hat == 'nq' ? -33 : -41, -4, 1.02);
   R.pop(); R.headEnd();
   /* near arm */
   const h = P.d ? B.hand(-20, -50) : [kf(a, [[0, -19], [.34, 2], [.48, -34], [.66, -32], [1, -19]]) + P.w * Math.sin(P.ph) * 9, kf(a, [[0, -25], [.34, -40], [.48, -34], [.66, -32], [1, -25]]) + B.br], hh = [h[0] - (h[0] + 19) * .12, h[1] - (h[1] + 67) * .12];
   paw(h[0], h[1], P.d ? 175 : 6, 0); sl(-19, -67, hh[0], hh[1], P.d ? -5 : 3, 25, 21, 0);
-  if (!P.ko && !P.d) { const n = 10, bx = h[0] + 9, by = h[1] + 1, ls = sw * .9; let d = ''; for (let i = 0; i < n; i++) { const q = i / n * 6.283; d += ell(bx + Math.sin(q) * 4.4 + ls * (1 - Math.cos(q)) * .4, by + 7 - Math.cos(q) * 7, 1.9) }
+  if (L.em && !P.ko && !P.d) { const bx = h[0] + 4, by = h[1] + 6, z = sw * .5;
+    R.line(`M${bx - 5} ${by + 9}C${bx - 5} ${by - 6} ${bx + 7} ${by - 6} ${bx + 7} ${by + 9}`, dk(col, .35), 1.8).add(`M${bx - 8 + z} ${by + 8}L${bx + 10 + z} ${by + 8}C${bx + 12 + z} ${by + 13} ${bx + 12.6 + z} ${by + 18} ${bx + 11 + z} ${by + 21}L${bx - 9 + z} ${by + 21}C${bx - 10.6 + z} ${by + 18} ${bx - 10 + z} ${by + 13} ${bx - 8 + z} ${by + 8}Z`, col, { sh: 2.4, hi: .8, ao: 1, in: [[`M${bx - 9 + z} ${by + 13}C${bx - 3 + z} ${by + 16.4} ${bx + 5 + z} ${by + 16.4} ${bx + 11 + z} ${by + 13}`, dk(col, .5), .7, 1.1]] }).add(ell(bx + 1 + z, by + 15.4, 1.7), '#efae2e', { sh: .6, hi: .9 }) }
+  else if (!P.ko && !P.d) { const n = 10, bx = h[0] + 9, by = h[1] + 1, ls = sw * .9; let d = ''; for (let i = 0; i < n; i++) { const q = i / n * 6.283; d += ell(bx + Math.sin(q) * 4.4 + ls * (1 - Math.cos(q)) * .4, by + 7 - Math.cos(q) * 7, 1.9) }
     R.add(d, col, { sh: .8, hi: .9 }).add(`M${bx + ls - 1} ${by + 15}L${bx + ls * 1.3 - 2.4} ${by + 21}L${bx + ls * 1.3 + 2.4} ${by + 21}L${bx + ls + 1} ${by + 15}Z`, lt(col, .25), { sh: .8 }) }
   R.pop().pop();
 }
@@ -817,7 +829,7 @@ return {draw:drawChar,K:KINDS}})();
 var NL=true,NS=.7,NLX=-110,NLY=-184,NLW=240,NLH=220,NLF=[],NLP=[];
 var NLM={soldiers:[20,-80],bears:[34,-80],cats:[24,-70],ducks:[34,-70],skeletons:[20,-79],bags:[14,-47],rabbits:[24,-72],polars:[34,-84]},NLHH={soldiers:87,bears:83,cats:84,ducks:78,skeletons:87,bags:77,rabbits:102,polars:98};
 function GORE(){return NL&&!!CFG.bloody&&(CFG.kind=='bags'||CFG.kind=='skeletons'||CFG.blood!==false)}
-function nlLook(e){return (e.nl==null?e.seed||0:e.nl)%NLC.K[CFG.kind].looks.length}   /* polar bears have eight looks, the others four */
+function nlLook(e){return (e.nl==null?e.seed||0:e.nl)%NLC.K[CFG.kind].looks.length}   /* polar bears have thirteen looks, the others four */
 function nlUp(){return CFG.kind=='cats'||CFG.kind=='ducks'||CFG.kind=='rabbits'}   /* these come down on their feet */
 function nlPose(e){
   var sT=e.swT||SWING,left=e.shield-T,P={t:T,sd:e.ph,ph:e.p,w:e.dead?0:e.wa||0,look:nlLook(e),col:hexOf(e.color),champ:e.king&&!e.dead?1:0,blood:GORE()?e.blood||0:BLD()&&e.wins>0?1:0};
@@ -869,6 +881,6 @@ function nlOver(){NLP.forEach(function(p){var v=Math.hypot(p.vx,p.vy)||1,L=Math.
 /* Arena > Characters: the four looks, then armor, a hit, three knockouts and the champion */
 function nlLineup(){DPR=Math.min(3,window.devicePixelRatio||1);W=innerWidth||400;H=innerHeight||200;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,W,H);T=4.2;U=1;
   var rows=[[{},{},{},{}],[{arm:1},{a:.5},{w:3},{w:6,s:1.16,k:1}]],gx=76,gy=112,k=Math.min(W/(gx*4+14),H/(gy*2+34)),n=0;
-  rows.forEach(function(r,ri){r.forEach(function(q,i){var e=mk({c:COLORS[(n*3)%COLORS.length],s:q.s||1,w:q.w||0,armor:q.arm});n++;e.nl=ri&&NLC.K[CFG.kind].looks.length>4?i+4:i;e.wa=0;e.blood=q.w||0;e.king=q.k;
+  rows.forEach(function(r,ri){r.forEach(function(q,i){var e=mk({c:COLORS[(n*3)%COLORS.length],s:q.s||1,w:q.w||0,armor:q.arm});n++;e.nl=ri&&NLC.K[CFG.kind].looks.length>4?i+7:i;e.wa=0;e.blood=q.w||0;e.king=q.k;
     if(q.a){e.swT=1;e.swing=1-q.a}ctx.save();ctx.translate(W/2+(i-1.5)*gx*k-3*k,H/2+(ri?gy+10:0)*k-6*k);soft(0,2*k,30*e.s*k,7*e.s*k,.5);nlShot(e,NS*e.s*k*DPR);nlDraw(e,k,1,1);ctx.restore()})})}
 """

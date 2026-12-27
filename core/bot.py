@@ -342,14 +342,18 @@ class TwitchBot(commands.Bot):
             return None, None
         return self._stream_id() or self.live_since.isoformat(), self.live_since.timestamp()
 
-    def _stream_messages(self) -> int:
+    def _stream_messages(self, who: str | None = None) -> int:
         """1.22.3 $(streammessages): everyone's chat messages this stream (the same number as Dashboard > Stream stats);
-        offline, the last stream's."""
+        offline, the last stream's. 1.22.3: who (a login or the name shown in chat) = only that person's."""
         st = getattr(self, "stats", None)
         b = ((st.data if st is not None else self.store.get("chat_stats")) or {}).get("stream") or {}
         sid, _ = self._stats_stream()
         if st is not None and sid and b.get("id") != sid:
             return 0                                    # a new stream nobody has written in yet
+        if who:
+            who, people = str(who).strip().lower(), b.get("chatters") or {}
+            c = people.get(who) or next((v for v in list(people.values()) if str(v[0]).lower() == who), None)
+            return int(c[1]) if c else 0
         return int(b.get("msgs") or 0)
 
     def _count_chat(self, payload) -> bool:

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.22.3
+- **Arena: polar bears in abayas.** Six new looks, one for each Gulf country (Saudi Arabia, Kuwait, UAE, Qatar, Bahrain, Oman): an abaya over an embroidered dress with a headscarf and a niqab (the UAE, Qatar and Oman ones with a battoulah), and a handbag in the viewer's colour. The Asir look is gone (Asir is a region of Saudi Arabia, not a country), so there are thirteen looks: seven men, six women.
+- **$(streammessages) can count one person.** $(streammessages touser) = the name typed after the command (or whoever used it), $(streammessages user) = whoever used it, $(streammessages sam_99) = that person. Without a name it's everyone, as before.
 - **New variable: $(streammessages)**: how many messages everyone wrote in chat this stream (the same number as Dashboard > Stream stats). Offline, it's the last stream's number; a short drop keeps counting. Also on the website's Variables page.
 
 ## 1.22.2
