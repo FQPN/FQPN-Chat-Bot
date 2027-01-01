@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 GROUPS = {                       # what the user picks in Settings (all on at first)
     "cmds": ["commands", "timers", "counters", "counter_meta"],
-    "events": ["events", "greetings", "latest"],     # latest: the Latest events overlay's style
+    "events": ["events", "greetings", "latest", "recap"],     # latest: the Latest events overlay's style
     "mod": ["moderation", "blocklist"],
     "boards": ["game_wins", "viewer_stats", "first_state", "hunt_points", "bomb_points"],     # (the last two: Points games)
 }

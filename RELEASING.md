@@ -19,6 +19,17 @@ If the run turns red, open it, click the red step, and copy the last lines of it
 
 **Testing before you share:** install the Setup.exe on a PC that does not have Python, or in Windows Sandbox, and check that the dashboard opens and Twitch connects.
 
+## Cancelling a version
+Works for 1.22.4 and later. (1.22.3 and older are locked by GitHub: their numbers can never be used again.)
+
+**Once, before publishing 1.22.4:** GitHub > **Settings > General > Releases** > switch off **Enable release immutability**. A release published while it's on is locked for good.
+
+1. Open **Releases**, open the bad version and delete it (the bin icon). Every app that has it goes back to the version before by itself within about 15 minutes, or right after the stream for someone who is live.
+2. Delete its tag too: `git push origin :refs/tags/v1.2.3` and `git tag -d v1.2.3`.
+3. Fix it, commit, push, and make the tag again with the same number as usual. Everyone gets the fixed copy, also apps that hadn't gone back yet.
+
+Always delete the release; don't only replace its files.
+
 ## How installed apps get the update
 Nothing extra to do: publishing the release is enough.
 - The app asks GitHub for the newest release (the repository must be **public**), compares it with its own version number, and downloads the file named `FQPN-Chat-Bot-Setup-<version>.exe` from that release.

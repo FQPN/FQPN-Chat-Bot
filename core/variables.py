@@ -388,7 +388,8 @@ class Context:
     playing: Callable[[], dict | None] | None = None              # 1.20.0: Game Radar, the game open on the PC ($(gameinfo))
     last_game: Callable | None = None                             # 1.21.0: $(lastgame) (every=False, lang)
     chatters: Callable[[], int] | None = None                     # 1.22.2: $(chatters): people who chatted in the last 10 minutes
-    stream_messages: Callable[[str | None], int] | None = None    # 1.22.3: $(streammessages): chat messages this stream (1.22.3: a login = theirs)
+    stream_messages: Callable[[str | None], int] | None = None    # 1.22.3: $(streammessages): chat messages this stream (1.22.4: a login = theirs; None = everyone's)
+    nobody: bool = False                                          # 1.22.4: a timer's message: no viewer used it
     category_time: Callable[[], float | None] | None = None       # 1.22.2: $(categorytime): seconds in the current game
 
     @property
@@ -531,10 +532,14 @@ async def expand(template: str, ctx: Context) -> str:
         if key == "chatters":                       # 1.22.2
             return f"{int(ctx.chatters() if ctx.chatters else 0):,}"
         if key == "streammessages":                 # 1.22.3: this stream (offline: the last one)
-            who = restore(arg.strip()).lstrip("@").strip() or None      # 1.22.3: one person's: a name, or the words touser / user
-            if who and who.lower() == "touser":
+            # 1.22.4: whoever used the command; a name or the word touser = that person's; all = everyone's.
+            # A timer isn't used by anyone, so there it's everyone's too.
+            who = restore(arg.strip()).lstrip("@").strip() or ("all" if ctx.nobody else "user")
+            if who.lower() == "all":
+                who = None
+            elif who.lower() == "touser":
                 who = (ctx.args[0].lstrip("@") if ctx.args else "") or ctx.login or ctx.user
-            elif who and who.lower() == "user":
+            elif who.lower() == "user":
                 who = ctx.login or ctx.user
             return f"{int(ctx.stream_messages(who) if ctx.stream_messages else 0):,}"
         if key == "categorytime":                   # 1.22.2: since the switch to this game this stream

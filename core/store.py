@@ -96,6 +96,7 @@ DEFAULTS = {
         "live_check_seconds": 60,
         "commands_url": "",
         "disabled_builtins": [],   # built-in commands switched off in Commands > Built-in
+        "nightbot_names": False,   # 1.22.4: the built-ins answer to Nightbot's names (!addcom, !commands, ...) instead of !cmadd, !cmlist
         "bot_as_viewer": False,    # 1.20.0: what a person types on the bot account counts like a viewer
         "separate_bot": False,     # the bot talks from its own Twitch account (Settings > Bot > Chat account)
         # 1.15.0 (owner): which kinds of messages that bot account sends (the rest come from your own account)
@@ -104,6 +105,7 @@ DEFAULTS = {
         "public_leaderboard": True,   # 1.13.0: the games leaderboard on the public page too (viewers' names + wins)
         "public_list": True,       # keep a public copy of the command list on the website (Commands > Public list). On for NEW
                                    # installs since 1.10.0; existing settings files keep their value (missing = off)
+        "public_page": {},         # 1.22.4: Customize your page (core/publiclist.py clean_page); {} = automatic
         "public_hidden": [],       # command names left off the public list (kept here so the commands themselves don't change)
         "chat_reset": True,        # 1.16.0 (owner): mods can reset a command's counters from chat ("!deaths reset")
         "chat_reset_who": "moderator",   # who can: "moderator" (mods and the streamer) or "broadcaster" (the streamer only)
@@ -185,11 +187,16 @@ DEFAULTS = {
     "chatbox": {},
     "arena": {},                 # 1.19.0: Overlays > Arena (core/arena.py fills in every setting)
     "latest": {},                # 1.22.2: Overlays > Latest events: which ones, texts, the look and your saved looks (core/latest.py)
+    "recap": {},                 # 1.22.4: Overlays > Stream recap: on, the style, colour, title, what shows (core/recap.py)
+    "recap_data": {},            # 1.22.4: what happened this stream (knockouts, wins, the biggest raid...), for the recap
     "latest_events": {},         # 1.22.2: the last follow, sub, Bits and donation, kept by the bot
     "points": {},                # 1.21.0: Channel points (core/points.py fills in every setting)
     "points_twitch": {},         # 1.21.0: the rewards the app made on Twitch (their ids) and the last problem
     "dev_greet": {},             # 1.21.0: developers who turned their greeting in users' channels off (from the website)
     "stream_games": {},          # 1.21.0: $(lastgame): the games of the last streams and how long each was played
+    "points_remod": {},          # 1.22.1: mods timed out, who get mod back when it ends (core/points.py)
+    "hunt_caught": {"ids": []},  # 1.22.4: «صيد؟»: who was caught, oldest first, so the same people don't come again soon
+    "points_revip": {},          # 1.22.4: the same for VIPs («صيد؟»)
     "points_vips": {},           # 1.21.0: VIPs bought with points, taken back 30 minutes after the stream
     "public_banner": {"data": "", "pos": 50},   # 1.18.0: the public page's banner (base64 picture; its own file)                         # 1.18.0: the Chat box overlay's settings (core/chatbox.py fills in the rest)           # 1.18.0: Voice spelling fixes: yours and the learned ones (core/voice.py)
     "chat_colors": {},                      # 1.18.0: the name colors viewers chose with !color (core/chatbox.py)

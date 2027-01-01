@@ -116,13 +116,20 @@ cat > /usr/local/bin/fqpn-update <<EOF
 #!/usr/bin/env bash
 # A new release on GitHub? Install it, then restart the bots (they're back within seconds). Nothing else changes.
 set -euo pipefail
+API=https://api.github.com/repos/FQPN/FQPN-Chat-Bot/releases
+CUR="\$(git -C "$APP" config fqpn.version || git -C "$APP" describe --tags --exact-match 2>/dev/null || true)"
+NEW="\$(curl -fsS --max-time 30 "\$API/latest" | sed -n 's/.*"tag_name": *"\(v[0-9.]*\)".*/\1/p' | head -n1)"
+[ -n "\$NEW" ] || exit 0
 git -C "$APP" fetch -q --tags --force
-NEW="\$(git -C "$APP" tag --list 'v*' --sort=-v:refname | head -n1)"
-CUR="\$(git -C "$APP" describe --tags --exact-match 2>/dev/null || true)"
-[ -n "\$NEW" ] && [ "\$NEW" != "\$CUR" ] || exit 0
-git -C "$APP" merge-base --is-ancestor "\$NEW" HEAD && exit 0      # this copy already has that release (or newer): never go back
+[ "\$(git -C "$APP" rev-parse "\$NEW^{commit}")" != "\$(git -C "$APP" rev-parse HEAD)" ] || exit 0
+if git -C "$APP" merge-base --is-ancestor "\$NEW" HEAD; then
+  # This copy already has that release, or a newer one. Only go back when its own release was cancelled (deleted: 404).
+  [ -n "\$CUR" ] && [ "\$CUR" != "\$NEW" ] || exit 0
+  [ "\$(curl -s -o /dev/null --max-time 30 -w '%{http_code}' "\$API/tags/\$CUR")" = 404 ] || exit 0
+fi
 /usr/local/bin/fqpn-backup
 git -C "$APP" checkout -q --force "\$NEW"
+git -C "$APP" config fqpn.version "\$NEW"
 "$VENV/bin/pip" install -q "twitchio>=3.3.0" "aiohttp>=3.9" "truststore>=0.9" "psutil>=5.9" Pillow "arabic-reshaper>=3.0"
 systemctl restart fqpn
 echo "Updated to \$NEW"

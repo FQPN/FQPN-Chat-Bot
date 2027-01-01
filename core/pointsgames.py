@@ -12,7 +12,7 @@ import random
 import re
 import time
 
-from . import blocks, greetings, minigames, onebot
+from . import blocks, greetings, minigames, onebot, points, recap
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +27,7 @@ REPLIES = {
     "hunt": {
         "normal": "🎣 {user} صاد {caught}! +{points} (مجموعك {total})",
         "rare": "✨ {user} صاد صيدة نادرة {caught}! +{points} (مجموعك {total})",
+        "streamer": "👑 {user} صاد البثاث {caught}! +{points} (مجموعك {total})",
         "self": "{user} يا الهطف صدت نفسك",
         "impostor": "🔪 {user} صاد {caught}... وطلع إمبوستر!",
         "lost": "-{points} (مجموعك {total})",            # after the impostor line, only when points were really lost
@@ -43,12 +44,14 @@ REPLIES = {
 # setting -> (default, lowest, highest)
 NUMBERS = {
     "hunt": {"chance_normal": (70, 0, 100), "chance_rare": (15, 0, 100), "chance_self": (10, 0, 100), "chance_impostor": (5, 0, 100),
-             "pts_normal": (1, 0, 1000), "pts_rare": (3, 0, 1000), "pts_impostor": (3, 0, 1000),
-             "timeout": (30, 1, 3600), "wait": (30, 0, 3600)},
-    "bomb": {"pts_won": (1, 0, 1000), "pts_lost": (1, 0, 1000), "seconds": (15, 5, 120), "wait": (30, 0, 3600)},
+             "pts_normal": (1, 0, 1000), "pts_rare": (3, 0, 1000), "pts_streamer": (5, 0, 1000), "pts_impostor": (3, 0, 1000),
+             "timeout": (30, 0, 3600), "wait": (30, 0, 3600)},
+    "bomb": {"pts_won": (1, 0, 1000), "pts_lost": (1, 0, 1000), "seconds": (15, 0, 120), "wait": (30, 0, 3600)},
 }
 NAMES = {"hunt": ("صيد؟", "صيد?", "!صيد"), "bomb": ("قنبلة؟", "قنبلة?", "قنبله؟", "قنبله?", "!قنبلة", "!قنبله")}
 MAX_REPLY = 300
+NO_LIMIT = "خذ وقتك"         # 1.22.4: {time} for a bomb without a time limit ("seconds" 0)
+BOMB_FORGET = 1800.0        # such a bomb is dropped quietly after this long, and nobody loses points
 
 PEOPLE_FOR = 45.0           # who is in the chat is asked from Twitch at most this often
 ROLES_FOR = 600.0           # the same for the lists of mods and VIPs
@@ -66,6 +69,7 @@ class PointsGamesError(Exception):
 def defaults() -> dict:
     out = {g: dict({"enabled": False}, **{k: v[0] for k, v in nums.items()}, replies=dict(REPLIES[g])) for g, nums in NUMBERS.items()}
     out["hunt"]["impostor"] = "both"        # both = timeout and points | timeout = only the timeout
+    out["hunt"]["mods"] = True              # 1.22.4: mods get the timeout too (mod is taken, then given back when it ends)
     return out
 
 
@@ -111,11 +115,19 @@ def clean(data) -> dict:
             if len(v) > MAX_REPLY:
                 raise PointsGamesError(f"A reply can have at most {MAX_REPLY} letters.")
             dst["replies"][k] = v or REPLIES[g][k]          # an emptied reply goes back to the ready one
+    if 0 < out["bomb"]["seconds"] < 5:      # 0 = no time limit; shorter than 5 seconds can't be answered
+        out["bomb"]["seconds"] = 5
     h = data.get("hunt") or {}
+    if "pts_streamer" not in h:             # 1.22.4: settings saved before it: the streamer is worth more than a mod or VIP
+        out["hunt"]["pts_streamer"] = min(1000, max(5, out["hunt"]["pts_rare"] + 2, out["hunt"]["pts_normal"] + 2))
     if "impostor" in h:
         if h["impostor"] not in ("both", "timeout"):
             raise PointsGamesError("The points games settings are invalid.")
         out["hunt"]["impostor"] = h["impostor"]
+    if "mods" in h:
+        if not isinstance(h["mods"], bool):
+            raise PointsGamesError("The points games settings are invalid.")
+        out["hunt"]["mods"] = h["mods"]
     total = sum(out["hunt"][k] for k in CHANCES)
     if total != 100:
         raise PointsGamesError(f"The four chances must add up to 100 (now {total}).")
@@ -221,7 +233,9 @@ class Games:
     def __init__(self, bot, rng=None):
         self.bot = bot
         self.rng = rng or random.SystemRandom()
-        self.caught = {}                    # who was caught in Hunt, oldest first: they come round again last
+        # who was caught in Hunt, oldest first: they come round again last (1.22.4: remembered when the app is closed)
+        ids = (bot.store.get("hunt_caught") or {}).get("ids")
+        self.caught = {str(u): 1 for u in ids} if isinstance(ids, list) else {}
         self.seen = {}              # user id -> (when, login, name, level, a bot?)
         self.bombs = {}             # user id -> the bomb they have to cut now
         self._people = (0.0, None)
@@ -278,7 +292,7 @@ class Games:
         return out
 
     def _own_ids(self) -> set:
-        """The accounts the bot writes from: never caught, never timed out."""
+        """The accounts the bot writes from: never timed out, and (but for the streamer) never caught."""
         b = self.bot
         own = {str(getattr(b, "writer_id", "") or "")}
         if not b._bot_sends("game:hunt"):           # (the channel's own account sends the games' messages)
@@ -295,7 +309,7 @@ class Games:
             if now - at <= window:
                 people.setdefault(u, (u, login, name))
         blocked = blocks.blocked_logins(self.bot.store.get("blocklist"))
-        out = self._own_ids() | {hunter}
+        out = (self._own_ids() - {str(self.bot.owner_id)}) | {hunter}       # 1.22.4: the streamer can always be caught
         normal, rare = [], []
         for u, login, name in people.values():
             s = self.seen.get(u)
@@ -382,13 +396,21 @@ class Games:
         new = [p for p in group if p[0] not in self.caught]
         if not new:
             order = {u: i for i, u in enumerate(self.caught)}
-            new = sorted(group, key=lambda p: order[p[0]])[:max(1, len(group) // 2)]
+            new = sorted(group, key=lambda p: order[p[0]])[:max(1, len(group) // 3)]
         p = self.rng.choice(new)
         self.caught.pop(p[0], None)
         self.caught[p[0]] = 1
-        while len(self.caught) > 5000:
+        while len(self.caught) > 1000:
             del self.caught[next(iter(self.caught))]
+        try:
+            self.bot.store.save("hunt_caught", {"ids": list(self.caught)}, allow_empty=True)
+        except Exception:
+            log.exception("Points games: couldn't save who was caught")
         return p
+
+    def _all_recent(self, group: list, everyone: int) -> bool:
+        """Was everyone in this group among the last ones caught (the last half of the people here, at least 3)?"""
+        return {p[0] for p in group} <= set(list(self.caught)[-max(3, everyone // 2):])
 
     async def _hunt(self, c: dict, payload, uid: str, login: str, name: str, level: int) -> None:
         store, key = self.bot.store, f"pg:hunt:{uid}"
@@ -399,16 +421,23 @@ class Games:
         result, caught = self.draw(c), None
         if result != "self":
             normal, rare = await self.pool(uid)
-            if result == "rare" and (not rare or (normal and {p[0] for p in rare} <= set(list(self.caught)[-3:]))):
+            n = len(normal) + len(rare)
+            if result == "rare" and (not rare or (normal and self._all_recent(rare, n))):
                 result = "normal"           # no VIP or mod here, or all of them were caught just now
+            elif result == "normal" and normal and rare and self._all_recent(normal, n) and not self._all_recent(rare, n):
+                result = "rare"             # 1.22.4: the same the other way round: few viewers and many mods and VIPs
             group = rare if result == "rare" else (normal or rare) if result == "normal" else normal + rare
             if not group:
                 await self._say(fill(T["nobody"], user=me), payload, "game:hunt", name)
                 return
-            _, l, n = self.pick(group)
+            who, l, n = self.pick(group)
             caught = tag(l, n)
-        if result in ("normal", "rare"):
+            if who == str(self.bot.owner_id) and result != "impostor":
+                result = "streamer"         # 1.22.4: the best catch
+        if result in ("normal", "rare", "streamer"):
             total, got = add_points(store, "hunt", uid, login, name, c["pts_" + result])
+            if hasattr(self.bot, "_recap"):
+                self.bot._recap(recap.win, "hunt", login, name)          # 1.22.4: the stream recap's best hunter
             await self._say(fill(T[result], user=me, caught=caught, points=got, total=total), payload, "game:hunt", name)
             return
         text = fill(T[result], user=me, caught=caught or me)
@@ -416,17 +445,34 @@ class Games:
             total, lost = add_points(store, "hunt", uid, login, name, -c["pts_impostor"])       # saved before the timeout
             if lost:
                 text += " " + fill(T["lost"], user=me, points=-lost, total=total)
-        timed_out = await self._timeout(uid, level, c["timeout"])
+        timed_out = c["timeout"] > 0 and await self._timeout(uid, login, level, c["timeout"], c["mods"] and result != "self")      # a mod who caught themselves: only the reply
         if timed_out and result == "impostor":
             text += " " + fill(T["timeout"], user=me, time=seconds_text(c["timeout"]))
         await self._say(text, payload, "game:hunt", name)
 
-    async def _timeout(self, uid: str, level: int, seconds: int) -> bool:
-        """Times the hunter out. Never a mod or the streamer (Twitch would take their mod away). False = it didn't happen."""
-        if level >= 3 or uid == str(self.bot.owner_id) or uid in self._own_ids() or (self._roles[1] or {}).get(uid) == 3:
+    async def _timeout(self, uid: str, login: str, level: int, seconds: int, mods: bool) -> bool:
+        """Times the hunter out; False = it didn't happen. Never the streamer. A mod loses mod for the timeout and gets it
+        back when it ends (also when the app was closed in between); a VIP gets VIP back if Twitch took it."""
+        if level >= 4 or uid == str(self.bot.owner_id) or uid in self._own_ids():
             return False
+        role = 3 if level == 3 else (self._roles[1] or {}).get(uid) or level
         try:
-            return bool(await self.bot._mod_api("POST", "moderation/bans", {}, {"data": {"user_id": uid, "duration": int(seconds), "reason": "صيد"}}))
+            if role == 3:
+                if not mods:
+                    return False
+                why = await points.timeout_mod(self.bot, uid, login, int(seconds), "صيد")
+                if why != "not_mod":            # (not a mod any more: a timeout like everyone's)
+                    return not why
+            vip = role == 2 or level == 2
+            if vip:
+                points.revip_add(self.bot.store, uid, login, time.time() + seconds + 1)
+            ok = bool(await self.bot._mod_api("POST", "moderation/bans", {}, {"data": {"user_id": uid, "duration": int(seconds), "reason": "صيد"}}))
+            if vip:
+                if ok:
+                    points.back_later(self.bot, uid, time.time() + seconds + 1)
+                else:
+                    points.revip_drop(self.bot.store, uid)
+            return ok
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -435,12 +481,17 @@ class Games:
 
     # ----- «قنبلة؟» -----
     async def _bomb(self, c: dict, payload, uid: str, login: str, name: str) -> None:
-        if uid in self.bombs or self._waiting(f"pg:bomb:{uid}", c["wait"]):
+        if uid in self.bombs:
+            if not c["seconds"] and not self._waiting(f"pg:again:{uid}", 5):        # no time limit: it still waits, say so again
+                self.bot._cooldowns[f"pg:again:{uid}"] = time.time()
+                await self._say(fill(c["replies"]["start"], user=tag(login, name), time=NO_LIMIT), payload, "game:bomb", name)
+            return
+        if self._waiting(f"pg:bomb:{uid}", c["wait"]):
             return
         b = {"uid": uid, "login": login, "name": name, "wire": self.rng.randrange(len(WIRES))}
         self.bombs[uid] = b                             # (the right wire is only here: never logged, never sent)
         try:
-            await self._say(fill(c["replies"]["start"], user=tag(login, name), time=seconds_text(c["seconds"])), payload, "game:bomb", name)
+            await self._say(fill(c["replies"]["start"], user=tag(login, name), time=seconds_text(c["seconds"]) if c["seconds"] else NO_LIMIT), payload, "game:bomb", name)
         except BaseException:
             if self.bombs.get(uid) is b:                # they never saw it: no bomb, and nothing is lost
                 del self.bombs[uid]
@@ -449,10 +500,12 @@ class Games:
             self.bot._side(self._fuse(b, c["seconds"]))
 
     async def _fuse(self, b: dict, seconds: int) -> None:
-        await asyncio.sleep(seconds)
+        await asyncio.sleep(seconds or BOMB_FORGET)
         if self.bombs.get(b["uid"]) is not b:
             return
         del self.bombs[b["uid"]]
+        if not seconds:
+            return                                      # no time limit: forgotten, no points taken
         store = self.bot.store
         c = cfg_of(store)["bomb"]
         if not c["enabled"] or onebot.QUIET or (store.get("settings") or {}).get("paused"):

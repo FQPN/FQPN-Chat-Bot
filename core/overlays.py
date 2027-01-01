@@ -1379,10 +1379,10 @@ function resolve(a,b){
 }
 function finish(b){     /* the jerk is over: now he goes down */
   var a=b.by_;b.hurt=0;b.by_=null;
-  b.dead=true;b.dt=0;b.dv=Math.floor(Math.random()*3);if(isS()&&b.dv===2){SHK=Math.max(SHK,10*U);HS=.06}nlGush(b.x,G-40*b.s*U,b.fd,24+Math.min(6,a?a.wins+1:1)*5);nlGush(b.x,G-40*b.s*U,-b.fd,8);b.kvx=b.fd*rnd(180,300)*U;b.kvy=-520*U;b.ky=0;
+  b.dead=true;b.dt=0;b.dv=Math.floor(Math.random()*3);if(isS()&&b.dv===2){SHK=Math.max(SHK,10*U);HS=.06}nlGush(b.x,G-40*b.s*U,b.fd,24+Math.min(6,a?a.wins+1:1)*5);nlGush(b.x,G-40*b.s*U,-b.fd,8);b.kvx=b.fd*rnd(180,300)*U;b.kvy=-520*U;b.ky=0;n3Down(b);
   if(BLD())burst(b.x,G-38*b.s*U,'#d3141f',22,'#8a0c13');else if(isS())burst(b.x,G-38*b.s*U,KX().c[0],20,KX().c[1]);else burst(b.x,G-38*b.s*U,b.color,20);if(CFG.kind=='ducks')feathers(b.x,G-40*b.s*U,6,b.fd);
   if(!a||a.dead)return;
-  a.wins++;a.wt=T;a.ts=CFG.grow=='off'?1:CFG.grow=='lot'?Math.min(2.4,1+a.wins*.2):Math.min(1.45,1+a.wins*.07);
+  a.wins++;a.wt=T;if(window.KOS&&a.key&&!DEMO&&!ALINE)KOS.push(a.key+':'+(NL?nlLook(a):a.fur||0)+':'+hexOf(a.color).slice(1));a.ts=CFG.grow=='off'?1:CFG.grow=='lot'?Math.min(2.4,1+a.wins*.2):Math.min(1.45,1+a.wins*.07);
   floats.push({x:a.x,y:G-108*a.s*U,t:isS()&&b.dv===2?KX().hr:'KO!',c:'#ffd84d',life:1.3});
 }
 function newGoal(e){var L=LX(),R=RX(),o=alive().filter(function(x){return x!==e&&x.fall<=0&&!x.leaving}),x;
@@ -3081,7 +3081,7 @@ function slash(e){var k=(SWING-e.swing)/SWING;if(k>.7)return;var a0=.19-k*2.2;  
   ctx.save();ctx.translate(5,-50);ctx.globalAlpha*=(1-k/.7)*.9;ctx.strokeStyle='#fff';ctx.lineCap='round';
   ctx.lineWidth=5.5-k*3.5;ctx.beginPath();ctx.arc(0,0,21,a0,a0+1.05);ctx.stroke();
   ctx.lineWidth=1.6;ctx.globalAlpha*=.6;ctx.beginPath();ctx.arc(0,0,26,a0+.1,a0+.95);ctx.stroke();ctx.restore()}
-function headH(e){var k=CFG.kind;if(NL)return NLHH[k]+(e.king?17:0);return k=='bags'?80:k=='cats'?94:k=='ducks'?88:k=='skeletons'?90:TOP*e.by}   /* 1.22.0: how tall each kind stands (for its name tag) */
+function headH(e){var k=CFG.kind;if(is3()&&e.n3)return N3.top(k,nlLook(e))*NS+4+(e.king?17:0);if(NL)return NLHH[k]+(e.king?17:0);return k=='bags'?80:k=='cats'?94:k=='ducks'?88:k=='skeletons'?90:TOP*e.by}   /* 1.22.0: how tall each kind stands (for its name tag) */
 function EOB(t){var c=1.7;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2)}
 function crown(e){var y=-TOP-1+Math.sin(T*3+e.ph)*1.5;ctx.save();ctx.translate(0,y);ctx.scale(.78,.78);
   ctx.shadowColor='#ffd84d';ctx.shadowBlur=16;ctx.beginPath();ctx.moveTo(-17,0);ctx.lineTo(-20,-18);ctx.lineTo(-9,-9);ctx.lineTo(0,-23);ctx.lineTo(9,-9);ctx.lineTo(20,-18);ctx.lineTo(17,0);ctx.closePath();
@@ -3101,7 +3101,7 @@ function draw(){
     ctx.save();ctx.globalAlpha=Math.max(0,e.a);
     var sT=e.swT||SWING,sk=e.swing>0?(sT-e.swing)/sT:0,lung=e.swing>0?(GG?(sk<.42?-7*EO(sk/.42):sk<.55?-7+25*EO((sk-.42)/.13):18*(1-EO((sk-.55)/.45))):Math.sin(sk*Math.PI)*9)*e.s*u*e.dir:0;   /* a bag leans back, then steps into the swing */
     ctx.translate(e.x+lung,G-e.fall-(e.jmp>0?Math.sin(Math.PI*(1-e.jmp/JUMP))*165*e.s*U:0));
-    if(BLD()&&!GORE()&&e.dead&&e.dv<2){var bq=Math.min(1,e.dt/.9),pw=BB?1.6:1,bx=(e.dv===0?1:-1)*e.fd*22*e.s*u;ctx.fillStyle='#8a0c13';ctx.beginPath();ctx.ellipse(bx,3,30*pw*bq*e.s*u,6*pw*bq*e.s*u,0,0,7);ctx.fill();ctx.fillStyle='#c4141d';ctx.beginPath();ctx.ellipse(bx+3,2.5,20*pw*bq*e.s*u,3.6*pw*bq*e.s*u,0,0,7);ctx.fill()}
+    if(BLD()&&!GORE()&&e.dead&&e.dv<2&&!(is3()&&e.n3)){var bq=Math.min(1,e.dt/.9),pw=BB?1.6:1,bx=(e.dv===0?1:-1)*e.fd*22*e.s*u;ctx.fillStyle='#8a0c13';ctx.beginPath();ctx.ellipse(bx,3,30*pw*bq*e.s*u,6*pw*bq*e.s*u,0,0,7);ctx.fill();ctx.fillStyle='#c4141d';ctx.beginPath();ctx.ellipse(bx+3,2.5,20*pw*bq*e.s*u,3.6*pw*bq*e.s*u,0,0,7);ctx.fill()}
     if(e.fall<=0&&!e.dead&&(!GG||NL)&&!(NL&&e.rz)){var BW=BB||CFG.kind=='polars';soft(0,2,(BW?34:23)*e.s*u*e.bx,(BW?8:6.5)*e.s*u,.5);soft(0,2,(BW?18:12)*e.s*u*e.bx,(BW?4:3.4)*e.s*u,.35)}   /* 1.20.0: a soft shadow with a darker core */
     var tq=e.tn>0?.26+.74*Math.abs(Math.cos((1-e.tn/TURN)*Math.PI)):1;   /* turning on the spot, never paper-thin */
     if(NL){ctx.save();nlDraw(e,u,tq,e.fd===e.dir?1:-1);ctx.restore();ctx.restore();return}   /* 1.22.2: the redrawn characters */
@@ -3333,18 +3333,20 @@ var SEEN=null,BOOT=null;
 window.ARENA_AFTER=function(){return SEEN==null?999999999:SEEN};
 window.ARENA_FEED=function(a){if(!a||ALINE||CBONLY||CHATONLY||(EDIT&&!DEMO))return;
   var c=a.cfg||{},was=[CFG.size,CFG.ground,CFG.left,CFG.right].join();CFG=c;if(DEMO)CFG.on=true;if(was!==[CFG.size,CFG.ground,CFG.left,CFG.right].join())fit();
-  if(!CFG.on){ents=[];parts=[];floats=[];KFX=[];NLF=[];NLP=[];RW=[];RFX=[];RSTN=[];RBAN=[]}
+  if(!CFG.on){ents=[];parts=[];floats=[];KFX=[];NLF=[];NLP=[];N3F=[];RW=[];RFX=[];RSTN=[];RBAN=[]}
   if(BOOT!==a.boot||SEEN==null){BOOT=a.boot;SEEN=a.last;return}
   (a.events||[]).forEach(function(ev){if(ev.id<=SEEN)return;SEEN=ev.id;if(!CFG.on)return;
     if(DEMO&&ev.t!='clear'&&String(ev.u).indexOf('test:')!==0)return;       /* (the preview in the app: only its own made-up viewers) */
     if(ev.t=='spawn')spawn(ev.n||ev.u,ev.u,ev.c);else if(ev.t=='attack')attack(find(ev.u));else if(ev.t=='protect')protect(find(ev.u));
     else if(ev.t=='dance')dance(find(ev.u));else if(ev.t=='eat')eat(find(ev.u),ev.b);   /* 1.20.0 */
     else if(ev.t=='leave'){var le=find(ev.u);if(le&&!le.leaving){le.leaving=1;le.rest=0;le.tn=0;le.swing=0;le.dn=0;le.qeat='';le.dir=le.x<W/2?-1:1;floats.push({x:le.x,y:G-108*le.s*U,t:'\ud83d\udc4b',c:'#fff',life:1.2,sz:.9})}}
-    else if(ev.t=='clear'){ents.forEach(function(e){if(!e.dead)gone(e)});BEAR.clear();NLF.forEach(function(f){f.l=Math.min(f.l,1)})}
+    else if(ev.t=='clear'){ents.forEach(function(e){if(!e.dead)gone(e)});BEAR.clear();N3F=[];NLF.forEach(function(f){f.l=Math.min(f.l,1)})}
     else if(ev.t=='fall')rwFall(ev);else if(ev.t=='nuke')rwNuke(ev)})};   /* 1.21.0: Channel points */
 /* 1.20.0: Overlays > Arena > Characters: every look side by side in two rows, packed close (a still picture) */
 function mk(q){spawn('lineup','lineup:'+Math.random(),q.c);var e=ents.pop();if(q.paper!=null){e.paper=q.paper;e.bfv=q.fv||0}e.fall=0;e.land=0;e.rest=1;e.p=0;e.dir=1;e.s=e.ts=q.s;e.wins=q.w||0;e.shield=q.armor?T+99:0;e.dress=0;e.wa=0;e.ph=1.3;
   if(q.pal!=null){e.pal=PALS[q.pal];e.ptype=PT[q.pt];e.skin=SKINS[q.skin]}if(q.fur!=null)e.fur=q.fur;return e}
+/* 1.22.4: the 3D pictures: drawn, then the graphics card is let go (the menu shows eight of these) */
+function lineup3(){if(N3S==2){N3.free();N3=null;N3S=0;if(window.NL3D){N3S=1;n3Go()}}n3Want(function(){lineup();if(N3S==2)setTimeout(function(){if(N3S==2){N3.free();N3=null;N3S=3}},60)})}
 function lineup(){if(NL){try{nlLineup();return}catch(x){NL=false;console.log(x)}}DPR=Math.min(3,window.devicePixelRatio||1);W=innerWidth||400;H=innerHeight||200;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);
   ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,W,H);T=4.2;var B=isB(),GG=isG(),KK=isK(),rows,gap;
   if(KK){var NP=KM().PAPERS.length,sp=CFG.kind=='ducks'?1.22:1;rows=[[0,1,2,3,4,5,6,7].map(function(i){return {x:i*46*sp,s:1,paper:i%NP,fv:i,c:COLORS[i]}}),   /* 1.22.0: cats, ducks, skeletons */
@@ -3361,18 +3363,20 @@ function lineup(){if(NL){try{nlLineup();return}catch(x){NL=false;console.log(x)}
     r.forEach(function(q){var e=mk(q);ctx.save();ctx.translate(x0+q.x*k,y);
       if(!GG&&!KK){soft(0,2*k,(B?34:23)*q.s*k,(B?8:6.5)*q.s*k,.5);soft(0,2*k,(B?18:12)*q.s*k,(B?4:3.4)*q.s*k,.35)}
       ctx.scale(q.s*k,q.s*k);if(GG||KK)KM().draw(e);else if(B)BEAR.draw(e);else outlined(e);if(q.crown){ctx.translate(0,TOP-headH(e));crown(e)}ctx.restore()})})}
-if(ALINE){CFG.kind=['bears','bags','cats','ducks','skeletons','rabbits','polars'].indexOf(q.get('kind'))>=0?q.get('kind'):'soldiers';CFG.blood=q.get('blood')!='0';CFG.bloody=q.get('bloody')=='1';addEventListener('resize',lineup);setTimeout(lineup,30)}
+if(ALINE){CFG.kind=['bears','bags','cats','ducks','skeletons','rabbits','polars'].indexOf(q.get('kind'))>=0?q.get('kind'):'soldiers';CFG.blood=q.get('blood')!='0';CFG.bloody=q.get('bloody')=='1';CFG.style=q.get('style')=='3d'?'3d':'flat';addEventListener('resize',function(){lineup3()});setTimeout(function(){lineup3()},30)}
 else{fit();addEventListener('resize',fit)}
 var last=performance.now(),idle=true;
 (function loop(now){var dt=Math.min(.05,(now-last)/1000);last=now;
   if(HS>0){HS-=dt;dt*=.04}   /* 1.20.0: hit-stop */
-  if(CFG.on&&(ents.length||parts.length||floats.length||NLF.length||rwOn())){step(dt);draw();idle=false}
+  if(CFG.on&&(ents.length||parts.length||floats.length||NLF.length||N3F.length||rwOn())){step(dt);draw();idle=false}
   else if(!idle){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);idle=true}
   requestAnimationFrame(loop)})(last);
 })();
 function napping(){if(window.parent===window)return false;try{return document.hidden||!!(parent.asleep&&parent.asleep())}catch(e){return false}}   // 1.19.0: the preview inside the app rests while the app is minimised (OBS never does)
-async function tick(){if(ALINE)return;if(napping()){setTimeout(tick,1500);return}try{var r=await fetch(PFX+"/api/overlay"+(q.get("only")?"?only="+encodeURIComponent(q.get("only")):(LPREV||LGAL?"?edit=1&lat=1":CBONLY?"?edit=1&cb=1":CHATONLY?"?chat=1":EDIT?"?edit=1":ADEMO?"?edit=1":"")).replace(/^([^?]*)$/,"$1?x=1")+"&ar="+ARENA_AFTER(),{cache:"no-store"});
-    if(r.ok){var d=await r.json();lang=d.lang=="ar"?"ar":"en";document.documentElement.dir=lang=="ar"?"rtl":"ltr";
+/* 1.22.4: the stream recap's top three: every knockout since the last answer, and a name for this page (two open pages: only one counts) */
+var KOS=[],KOID=Math.random().toString(36).slice(2,12);window.KOS=KOS;
+async function tick(){if(ALINE)return;if(napping()){setTimeout(tick,1500);return}var KON=Math.min(40,KOS.length);try{var r=await fetch(PFX+"/api/overlay"+(q.get("only")?"?only="+encodeURIComponent(q.get("only")):(LPREV||LGAL?"?edit=1&lat=1":CBONLY?"?edit=1&cb=1":CHATONLY?"?chat=1":EDIT?"?edit=1":ADEMO?"?edit=1":"")).replace(/^([^?]*)$/,"$1?x=1")+"&ar="+ARENA_AFTER()+(EDIT||CHATONLY||CBONLY||ADEMO||q.get("only")?"":"&oi="+KOID+(KOS.length?"&ko="+encodeURIComponent(KOS.slice(0,40).join(",")):"")),{cache:"no-store"});
+    if(r.ok){var d=await r.json();KOS.splice(0,KON);lang=d.lang=="ar"?"ar":"en";document.documentElement.dir=lang=="ar"?"rtl":"ltr";
       if(/^#[0-9a-f]{6}$/i.test(d.accent||""))document.body.style.setProperty("--acc",d.accent);
       if(d.v){if(VER&&VER!==d.v){location.reload();return}VER=d.v}
       try{if(!(LPREV||LGAL))ARENA_FEED(d.arena)}catch(e){console.log(e)}
@@ -3383,7 +3387,8 @@ tick();
 
 
 from . import arena_look as _look
-OVERLAY_HTML = OVERLAY_HTML.replace("/*NLOOK*/", _look.JS)      # 1.22.2: the Arena's redrawn characters
+from . import arena_3d as _look3
+OVERLAY_HTML = OVERLAY_HTML.replace("/*NLOOK*/", _look.JS + _look3.GAME)      # 1.22.2: the Arena's redrawn characters
 
 import hashlib as _h
 VERSION = _h.sha1(OVERLAY_HTML.encode("utf-8")).hexdigest()[:10]   # changes with the app: an open overlay (OBS) reloads itself

@@ -1,6 +1,7 @@
 import asyncio
 import contextvars
 import logging
+import os
 import time
 
 from core import servermode
@@ -128,7 +129,13 @@ async def main(open_browser=False):    # open_browser is ignored: the dashboard 
         except Exception:
             log.exception("Could not update the Windows start-up entry")
         updater.cleanup()
-        state["update_loop"] = asyncio.create_task(updater.loop(updater.U, store, state["update_wake"]))
+
+        def _anyone_live():
+            return any(bool(getattr(rt.state.get("bot"), "is_live", False)) for rt in list(runtimes.values()))
+
+        def _close_for_update():      # (the window's own way out, so everything is saved; same as "Restart and update")
+            asyncio.get_running_loop().call_later(1.0, desktop.quit_app or (lambda: os._exit(0)))
+        state["update_loop"] = asyncio.create_task(updater.loop(updater.U, store, state["update_wake"], _anyone_live, _close_for_update))
     state["copies_task"] = asyncio.create_task(_two_copies_watch(store, state))
 
     # The dashboard starts first so it's available even if Twitch is down.

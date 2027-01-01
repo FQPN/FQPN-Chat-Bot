@@ -541,6 +541,7 @@ async def remod_due(bot, now=None) -> int:
     check; after a day it gives up (logged). Returns how many got mod back."""
     now = time.time() if now is None else now
     n = 0
+    n += await _revip_due(bot, now)
     for x in list((bot.store.get("points_remod") or {}).get("items") or []):
         if not isinstance(x, dict) or float(x.get("due") or 0) > now:
             continue
@@ -557,23 +558,73 @@ async def remod_due(bot, now=None) -> int:
     return n
 
 
+# 1.22.4: VIPs timed out by «صيد؟». They keep VIP during a timeout; this puts it back if Twitch took it. Its own section:
+# an older version of the app would give everyone in "points_remod" mod.
+def revip_add(store, uid: str, login: str, due: float) -> None:
+    items = [x for x in ((store.get("points_revip") or {}).get("items") or []) if isinstance(x, dict) and str(x.get("uid")) != str(uid)]
+    bought = any(str(x.get("uid")) == str(uid) for x in (store.get("points_vips") or {}).get("items") or [])
+    items.append({"uid": str(uid), "login": login, "due": int(due), "bought": bought})
+    store.save("points_revip", {"items": items[-200:]}, allow_empty=True)
+
+
+def revip_drop(store, uid: str) -> None:
+    items = [x for x in ((store.get("points_revip") or {}).get("items") or []) if str(x.get("uid")) != str(uid)]
+    store.save("points_revip", {"items": items}, allow_empty=True)
+
+
+async def _revip_due(bot, now: float) -> int:
+    n = 0
+    for x in list((bot.store.get("points_revip") or {}).get("items") or []):
+        if not isinstance(x, dict) or float(x.get("due") or 0) > now:
+            continue
+        uid = str(x.get("uid"))
+        if x.get("bought") and not any(str(v.get("uid")) == uid for v in (bot.store.get("points_vips") or {}).get("items") or []):
+            revip_drop(bot.store, uid)              # VIP for the stream ended meanwhile: it isn't given again
+            continue
+        done, problem = await bot._set_role("vip", uid)
+        if done or problem in ("already", "is_mod", "scopes") or now - float(x.get("due") or 0) > REMOD_GIVEUP:
+            revip_drop(bot.store, uid)
+            n += 1 if done else 0
+            if done:
+                log.info("Hunt: VIP given back to %s", x.get("login"))
+    return n
+
+
+def roles_waiting(store, uid: str = "") -> bool:
+    """Is someone (or this person) still waiting to get mod or VIP back?"""
+    return any(not uid or str(x.get("uid")) == str(uid) for k in ("points_remod", "points_revip")
+               for x in (store.get(k) or {}).get("items") or [] if isinstance(x, dict))
+
+
 async def _remod_later(bot, uid: str, due: float) -> None:
     await asyncio.sleep(max(0.0, due - time.time()) + 0.5)
-    try:
-        await remod_due(bot)
-    except Exception:
-        log.exception("Channel points: giving mod back failed (the next live check tries again)")
+    for pause in (2, 4, 8, 0):                  # Twitch can say "still timed out" for a moment after the end
+        try:
+            await remod_due(bot)
+        except Exception:
+            log.exception("Channel points: giving mod back failed (the next live check tries again)")
+        if not pause or not roles_waiting(bot.store, uid):
+            return
+        await asyncio.sleep(pause)
 
 
-async def _apply(bot, kind: str, uid: str, login: str, secs: int, buyer_name: str) -> str:
-    """Does the timeout. "" = done, else why not (fail | not_mod)."""
-    why = f"Channel points: {TITLES['en'][kind]} by {buyer_name}"
-    if kind == "to":
-        return "" if await _ban(bot, uid, secs, why) else "fail"
-    due = time.time() + secs + 3
-    remod_add(bot.store, uid, login, due)               # saved before mod is taken: it always comes back
+def back_later(bot, uid: str, due: float) -> None:
+    if hasattr(bot, "_side"):
+        bot._side(_remod_later(bot, uid, due))          # (stopped when the bot closes; the next live check goes on)
+    else:
+        asyncio.create_task(_remod_later(bot, uid, due))
+
+
+async def timeout_mod(bot, uid: str, login: str, secs: int, why: str) -> str:
+    """Takes mod, times out, and gives mod back when it ends (Twitch never times out a mod). "" = done, else why not
+    (fail | not_mod). Who they are is saved before mod is taken, and only forgotten once they surely have it."""
+    remod_add(bot.store, uid, login, time.time() + secs + 3)
     done, problem = await bot._set_role("unmod", uid)
     if not done:
+        if problem == "net":                            # no answer: mod may be gone, so it's given again to be sure
+            remod_add(bot.store, uid, login, time.time())
+            back_later(bot, uid, time.time())
+            return "fail"
         remod_drop(bot.store, uid)
         return "not_mod" if problem == "already" else "fail"
     ok = await _ban(bot, uid, secs, why)
@@ -581,15 +632,24 @@ async def _apply(bot, kind: str, uid: str, login: str, secs: int, buyer_name: st
         await asyncio.sleep(1.5)
         ok = await _ban(bot, uid, secs, why)
     if not ok:
-        await bot._set_role("mod", uid)
-        remod_drop(bot.store, uid)
+        done, problem = await bot._set_role("mod", uid)
+        if done or problem == "already":
+            remod_drop(bot.store, uid)
+        else:                                           # it didn't come back at once: tried again until it does
+            remod_add(bot.store, uid, login, time.time())
+            back_later(bot, uid, time.time() + 2)
         return "fail"
-    remod_add(bot.store, uid, login, time.time() + secs + 3)
-    tasks = getattr(bot, "_tasks", None)
-    t = asyncio.create_task(_remod_later(bot, uid, time.time() + secs + 3))
-    if isinstance(tasks, list):
-        tasks.append(t)
+    remod_add(bot.store, uid, login, time.time() + secs + 1)
+    back_later(bot, uid, time.time() + secs + 1)
     return ""
+
+
+async def _apply(bot, kind: str, uid: str, login: str, secs: int, buyer_name: str) -> str:
+    """Does the timeout. "" = done, else why not (fail | not_mod)."""
+    why = f"Channel points: {TITLES['en'][kind]} by {buyer_name}"
+    if kind == "to":
+        return "" if await _ban(bot, uid, secs, why) else "fail"
+    return await timeout_mod(bot, uid, login, secs, why)
 
 
 async def _say(bot, key: str, how: str, b: str, t: str = "", s: str = "", n: int = 0) -> None:

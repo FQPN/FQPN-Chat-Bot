@@ -117,7 +117,7 @@ jobs:
       # The app reads its own version from this file to know when a newer release exists.
       - name: Put the version number into the app
         shell: bash
-        run: printf 'VERSION = "%s"\n' "$VERSION" > core/version.py
+        run: printf 'VERSION = "%s"\nBUILD = "%s"\n' "$VERSION" "$GITHUB_SHA" > core/version.py
 
       # 1.19.0: the AMD speech engine's link (from the job above) goes into the app. Without it the app is built as before.
       - name: Put the AMD voice engine's link into the app
@@ -203,7 +203,10 @@ jobs:
       - name: Write the release notes from the app's What's new
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
-        run: python tools/release_notes.py "$VERSION" > release_notes.md
+        run: |
+          python tools/release_notes.py "$VERSION" > release_notes.md
+          # 1.22.4: which build this is, so a cancelled version that is published again with the same number reaches everyone
+          printf '\n<!-- fqpn-build:%s -->\n' "$GITHUB_SHA" >> release_notes.md
 
       - name: Put the installer on the Releases page
         if: startsWith(github.ref, 'refs/tags/v')

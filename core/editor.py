@@ -28,7 +28,7 @@ RESEND = 600                          # 1.20.0: an unchanged copy is sent again 
 # built-in commands' on/off can change.
 EDITABLE = ("commands", "timers", "greetings", "events", "blocklist", "moderation", "games", "points_games")
 SHOWN = EDITABLE + ("settings", "stream", "game_wins", "hunt_points", "bomb_points")
-SETTINGS_KEYS = ("disabled_builtins",)
+SETTINGS_KEYS = ("disabled_builtins", "nightbot_names")
 WINS_MAX = 500                       # (the leaderboard copy: the best 500)
 PAGE = None                          # the app's page file (set below)
 EVERY = 4.0                                            # seconds between two looks for waiting edits (while a link is active)

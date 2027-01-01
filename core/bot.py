@@ -22,7 +22,7 @@ from . import followdates
 from . import viewerstats
 from . import chatbox
 from . import onebot
-from . import arena, latest, pointsgames
+from . import arena, latest, pointsgames, recap
 from . import gameradar
 from . import points, servermode, streamgames, sendgate
 from . import tokenrenew
@@ -342,9 +342,16 @@ class TwitchBot(commands.Bot):
             return None, None
         return self._stream_id() or self.live_since.isoformat(), self.live_since.timestamp()
 
+    def _recap(self, what, *args) -> None:
+        """1.22.4: writes something down for the stream recap (only while live; a problem there never stops anything else)."""
+        try:
+            what(self.store, self._stats_stream()[0], *args)
+        except Exception:
+            log.exception("Stream recap: couldn't keep this one")
+
     def _stream_messages(self, who: str | None = None) -> int:
         """1.22.3 $(streammessages): everyone's chat messages this stream (the same number as Dashboard > Stream stats);
-        offline, the last stream's. 1.22.3: who (a login or the name shown in chat) = only that person's."""
+        offline, the last stream's. 1.22.4: who (a login or the name shown in chat) = only that person's."""
         st = getattr(self, "stats", None)
         b = ((st.data if st is not None else self.store.get("chat_stats")) or {}).get("stream") or {}
         sid, _ = self._stats_stream()
@@ -666,7 +673,7 @@ class TwitchBot(commands.Bot):
     def is_command(self, text: str) -> bool:
         """1.17.0 (voice «قول»): would this message run one of the bot's commands if you typed it?"""
         text = clean_chat(text)
-        if text.startswith(manage.BUILTIN_PREFIX) and manage.BY_TYPED.get(text[len(manage.BUILTIN_PREFIX):].partition(" ")[0].lower()):
+        if manage.builtin_of(text, self.store.get("settings"), self.store.get("commands")):
             return True
         if manage.match_command(self.store.get("commands"), text):
             return True
@@ -923,6 +930,7 @@ class TwitchBot(commands.Bot):
             playing=gameradar.RADAR.current,
             last_game=lambda every=False, lang="en": streamgames.text(self.store, self.is_live, lang, every),
             chatters=lambda: sum(1 for v in list(self._chatters.values()) if time.time() - v[0] <= 600),   # 1.22.2
+            nobody=str(counter_key or "").startswith("timer:"),                                           # 1.22.4
             stream_messages=self._stream_messages,                                                       # 1.22.3
             category_time=lambda: streamgames.category_seconds(self.store, self.is_live),                 # 1.22.2
         )
@@ -1243,6 +1251,7 @@ class TwitchBot(commands.Bot):
             latest.note(self.store, key, value, user, extra)
         except Exception:
             log.exception("Latest events: couldn't keep this one")
+        self._recap(recap.event, key, value, user, login)   # 1.22.4: Overlays > Stream recap
         self._notify_event(key, user, value, extra)
         if self.store.get("settings").get("paused") or (extra or {}).get("_no_reply"):
             return
@@ -1859,13 +1868,12 @@ class TwitchBot(commands.Bot):
 
         # Built-in commands always start with "!"
         if text.startswith(manage.BUILTIN_PREFIX):
-            name, _, rest = text[len(manage.BUILTIN_PREFIX):].partition(" ")
-            name, rest = name.lower(), rest.strip()
-            key = manage.BY_TYPED.get(name)          # what was typed (!cmadd) -> the built-in's internal name (addcom)
-            if key:
-                if key in (self.store.get("settings").get("disabled_builtins") or []):
+            settings = self.store.get("settings")
+            hit = manage.builtin_of(text, settings, self.store.get("commands"))     # what was typed (!cmadd, or !addcom with Nightbot's names) -> addcom
+            if hit:
+                if hit[0] in (settings.get("disabled_builtins") or []):
                     return          # switched off in the dashboard (Commands > Built-in): stay silent
-                await self._builtin(payload, key, rest, user, level, manage.BUILTIN_PREFIX)
+                await self._builtin(payload, hit[0], hit[1], user, level, manage.BUILTIN_PREFIX)
                 return
 
         # Custom commands: the creator chose the exact name (any symbol or none, spaces allowed)
@@ -2685,6 +2693,7 @@ class TwitchBot(commands.Bot):
         wins = self.store.get("game_wins") or {}
         n = minigames.add_win(wins, uid, user, game)
         self.store.save("game_wins", wins)
+        self._recap(recap.win, "games", uid, user)          # 1.22.4
         cfg = self._game_cfg(game)
         tail = "أول فوز له 🥇" if n == 1 else f"هذا فوزه رقم {n}"
         if game in minigames.QUICK_GAMES:              # 1.14.0
@@ -2788,12 +2797,14 @@ class TwitchBot(commands.Bot):
             await self._send(f"@{user} Only the broadcaster can use $(urlfetch) in a command.", payload)
             return
         work = copy.deepcopy(self.store.get("commands"))
+        settings = self.store.get("settings")
+        nb = manage.nightbot_on(settings)
         try:
             if action == "add":
-                name = manage.add_command(work, args, prefix)
+                name = manage.add_command(work, args, prefix, nightbot=nb)
                 msg = f"Command {name} added."
             elif action in ("edit", "options"):
-                name = manage.edit_command(work, args, prefix, options_only=(action == "options"))
+                name = manage.edit_command(work, args, prefix, options_only=(action == "options"), nightbot=nb)
                 msg = f"Command {name} updated."
             else:
                 name, whole = manage.delete_command(work, args, prefix)
@@ -2810,7 +2821,7 @@ class TwitchBot(commands.Bot):
                 if clash:          # a mini game would answer first and the command would never work
                     raise CommandError(f"{clash} is a mini game command. Choose another name.")
         except CommandError as e:
-            await self._send(self._bt(f"@{user} {e}"), payload)
+            await self._send(f"@{user} " + manage.in_names(self._bt(str(e)), settings), payload)
             return
         self.store.save("commands", work, by=self._who(user, level))      # 1.16.0: "sami (mod)" in Command history
         self._log_activity("manage", msg, user)
@@ -2838,6 +2849,8 @@ class TwitchBot(commands.Bot):
                     await self.session.step(stream is not None, self._stream_info(stream))
                 except Exception:
                     log.exception("Stream messages failed")
+                if self.is_live and hasattr(self, "_recap"):       # 1.22.4: Overlays > Stream recap
+                    self._recap(recap.tick, self.viewers, recap.session_seconds(self.session.s))
                 try:
                     streamgames.tick(self.store, TwitchBot._stream_info(stream))   # 1.21.0: $(lastgame)
                 except Exception:
@@ -2849,7 +2862,7 @@ class TwitchBot(commands.Bot):
                 except Exception:
                     log.exception("Chat box colors: reset failed")
                 try:
-                    if (self.store.get("points_remod") or {}).get("items") and hasattr(self, "_set_role"):
+                    if points.roles_waiting(self.store) and hasattr(self, "_set_role"):
                         self._tasks.append(asyncio.create_task(points.remod_due(self)))   # 1.22.1: mods timed out get mod back
                     gone = points.vip_tick(self.store, self.is_live, was_live)   # 1.21.0: VIP for the stream ends 30 min after it
                     if gone and hasattr(self, "_set_role"):

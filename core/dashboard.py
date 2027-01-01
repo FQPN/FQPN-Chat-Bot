@@ -73,7 +73,7 @@ PAGE = Path(__file__).resolve().parent / "dashboard.html"
 ICON = Path(__file__).resolve().parent.parent / "icon.ico"   # next to main.py (and inside the installed program folder)
 PERMISSIONS = ("everyone", "subscriber", "vip", "moderator", "broadcaster")
 SECTIONS = ("commands", "timers", "greetings", "events", "blocklist", "settings", "ui", "prefs", "stream", "moderation", "games", "game_wins",
-            "voice_fixes", "chatbox", "public_banner", "arena", "points", "latest", "points_games", "hunt_points", "bomb_points")      # 1.22.2: + Latest events   # 1.21.0: + Channel points   # 1.18.0: Voice spelling fixes, the Chat box overlay
+            "voice_fixes", "chatbox", "public_banner", "arena", "points", "latest", "recap", "points_games", "hunt_points", "bomb_points")      # 1.22.2: + Latest events   # 1.21.0: + Channel points   # 1.18.0: Voice spelling fixes, the Chat box overlay
 _LOGIN = re.compile(r"[a-z0-9_]{1,25}")
 
 
@@ -725,6 +725,10 @@ def validate(section: str, data, prefix: str = "!"):
             x = _text(x, "Command name", 60, required=False)
             if x and x not in hidden_clean:
                 hidden_clean.append(x)
+        try:
+            page = publiclist.clean_page(data.get("public_page"))        # 1.22.4
+        except ValueError as e:
+            raise ValidationError(str(e))
         off = data.get("disabled_builtins", [])
         if not isinstance(off, list) or any(x not in manage.BUILTIN_KEYS for x in off):
             raise ValidationError("Choose built-in commands from the list.")
@@ -735,6 +739,7 @@ def validate(section: str, data, prefix: str = "!"):
             "live_check_seconds": int(_number(data.get("live_check_seconds"), "Live check interval", 15, 3600)),
             "commands_url": url,
             "disabled_builtins": sorted(set(off)),
+            "nightbot_names": _bool(data.get("nightbot_names") or False, "Nightbot names"),       # 1.22.4
             "separate_bot": _bool(data.get("separate_bot", False), "Use a separate bot account"),
             "bot_as_viewer": _bool(data.get("bot_as_viewer", False), "Treat the bot account like a viewer"),   # 1.20.0
             "bot_sends": _bot_sends(data.get("bot_sends")),       # 1.15.0 (owner): what the bot account sends
@@ -742,6 +747,7 @@ def validate(section: str, data, prefix: str = "!"):
             "public_leaderboard": _bool(data.get("public_leaderboard", True), "Games leaderboard on the public page"),
             "public_examples": _bool(data.get("public_examples", True), "Show what each command says on the public page"),
             "public_hidden": hidden_clean,
+            "public_page": page,
             "chat_reset": _bool(data.get("chat_reset", True), "Mods can reset counters from chat"),     # 1.16.0 (owner)
             "chat_reset_who": "broadcaster" if data.get("chat_reset_who") == "broadcaster" else "moderator",
         }
@@ -930,7 +936,6 @@ def validate(section: str, data, prefix: str = "!"):
                                series_gap=int(_number(sh.get("series_gap", 3), "Wait between rounds in a row", 0, minigames.SERIES_GAP_MAX)))}
 
     if section == "public_banner":         # 1.18.0: the public page's banner (a picture made small by the page first)
-        from . import publiclist
         try:
             return publiclist.banner_check(data)
         except ValueError as e:
@@ -956,6 +961,10 @@ def validate(section: str, data, prefix: str = "!"):
             return arena.validate(data)
         except arena.ArenaError as e:
             raise ValidationError(str(e))
+
+    if section == "recap":                 # 1.22.4: Overlays > Stream recap (core/recap.py checks every key)
+        from . import recap
+        return recap.validate(data)
 
     if section == "latest":                # 1.22.2: Overlays > Latest events (core/latest.py checks every key)
         from . import latest
@@ -1217,7 +1226,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             "logrev": f"{getattr(store, 'boot', 0)}:{getattr(store.activity, 'rev', 0)}",   # All games: rounds used, cooldown left      # the Mini games round in progress (the card's live box)
             "dev": str(state.get("account_id") or "") in greetings.DEVELOPERS,           # shows the Users page (the website checks again)   # Twitch refused a delete/timeout ("scopes" = reconnect)
             "caps": dict(desktop.caps, updates=bool(desktop.FROZEN and not updater.is_dev())),
-            "update": {k: updater.U.get(k) for k in ("status", "current", "latest", "notes", "progress", "error")},
+            "update": {k: updater.U.get(k) for k in ("status", "current", "latest", "notes", "progress", "error", "back")},
         })
 
     async def logs(request):
@@ -1712,6 +1721,11 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         return web.json_response({"commands": publiclist.all_commands(s.get("commands"), s.get("settings"), s.get("games"), lang,
                                                                    str(state.get("account") or ""))})
 
+    async def public_groups(request):
+        """1.22.4 Customize your page: the group each of your commands is in by itself."""
+        return web.json_response({"groups": list(publiclist.GROUPS), "auto": {n: publiclist.auto_group(c) for n, c in store.get("commands").items()
+                                                                              if isinstance(c, dict) and c.get("action") != "pinfirst"}})
+
     async def giveaway_view(request):
         """1.13.0 Giveaways: the current giveaway (the page asks every 2 seconds while it's open)."""
         from . import giveaway as G
@@ -1799,6 +1813,49 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         from . import overlays
         return web.Response(text=overlays.OVERLAY_HTML, content_type="text/html", headers={"Cache-Control": "no-store"})
 
+    async def arena_3d(request):
+        """1.22.4: the Arena's 3D style: its models and their drawing (the overlay asks for it only when that style is on)."""
+        from . import arena_3d as a3
+        return web.Response(text=a3.ENGINE, content_type="application/javascript", headers={"Cache-Control": "public, max-age=86400"})
+
+    async def recap_page(request):
+        """1.22.4: the stream recap, for the ending scene (its own Browser Source)."""
+        from . import recap_page as page
+        return web.Response(text=page.PAGE, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+    async def recap_data(request):
+        """1.22.4: what the recap shows. ?edit=1 (the preview in the app): made-up names; with &real=1 this (or the last) stream's."""
+        from . import arena, pinfirst, recap, recap_page as page
+        cfg = recap.cfg_of(store)
+        lang = "ar" if (store.get("ui") or {}).get("language") == "ar" else "en"
+        out = {"cfg": dict(cfg, kind=arena.cfg_of(store)["kind"] if cfg["kind"] == "arena" else cfg["kind"]), "lang": lang, "v": page.VERSION,
+               "play": recap.REPLAY["n"]}
+        if request.query.get("edit") and not request.query.get("real"):
+            return web.json_response(dict(out, data=recap.sample(cfg, lang)))
+        bot = state.get("bot")
+        sid = secs = first = stream = None
+        skip = [state.get("account")]
+        if bot is not None:
+            sid = bot._stats_stream()[0]
+            if sid:
+                secs = recap.session_seconds(getattr(bot.session, "s", None))
+            stream = bot.stats.data.get("stream") or {} if getattr(bot, "stats", None) is not None else None
+            skip.append((getattr(bot, "account", None) or {}).get("login"))
+            if not (store.get("settings") or {}).get("bot_as_viewer"):
+                skip.append((getattr(bot, "bot_account", None) or {}).get("login"))
+        for name, _ in pinfirst.pin_commands(store.get("commands") or {})[:1]:
+            f = (store.get("first_state") or {}).get(name) or {}
+            now_sid = bot._first_sid() if bot is not None and sid else f.get("stream")       # offline: whoever was first in the last stream
+            if f.get("winner") and now_sid and f.get("stream") == now_sid:
+                first = (f["winner"], f.get("user"), f.get("streak"))
+        return web.json_response(dict(out, data=recap.view(store, cfg, lang, sid, first, skip, secs, stream)))
+
+    async def recap_play(request):
+        """1.22.4: «Play it on stream»: the page open in OBS starts again from the beginning."""
+        from . import recap
+        recap.REPLAY["n"] += 1
+        return web.json_response({"ok": True, "on": recap.cfg_of(store)["on"]})
+
     async def art_file(request):
         """1.19.0: the overlay's pictures (the ribbon, the bow, the blossom). Only these, only from core/art."""
         name = str(request.match_info.get("name", ""))
@@ -1876,10 +1933,15 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         except ValueError:
             after = 0
         if not (request.query.get("edit") or request.query.get("chat") or request.query.get("cb") or request.query.get("only")):
+            if request.query.get("oi"):            # 1.22.4: the knockouts since it last asked, for the stream recap
+                bot, info = state.get("bot"), request.query
+                if bot is not None and hasattr(bot, "_recap"):
+                    from . import recap
+                    bot._recap(recap.knockouts, info.get("oi"), info.get("ko", ""), arena.ARENA.inplay)
             arena.ARENA.polled = time.time()       # 1.21.0: the real overlay (OBS) is open: Channel points rewards will be seen
         if acfg["on"]:
             arena.ARENA.sweep(acfg)                 # 1.19.0: soldiers of viewers who have gone quiet walk off
-        ar = dict(arena.ARENA.view(after), cfg={k: acfg[k] for k in ("on", "kind", "speed", "max", "grow", "crown", "size", "names", "blood", "bloody", "ground", "left", "right")})   # 1.20.0: + kind (soldiers or bears)
+        ar = dict(arena.ARENA.view(after), cfg={k: acfg[k] for k in ("on", "kind", "style", "speed", "max", "grow", "crown", "size", "names", "blood", "bloody", "ground", "left", "right")})   # 1.20.0: + kind (soldiers or bears)
         return web.json_response({"counters": [dict(r, icon=overlays.icon_for(r["name"]), pos=pos.get("c:" + r["name"])) for r in rows],
                                   "chat": chat, "arena": ar, "latest": lat,
                                   "first": first, "lang": lang, "has_first_cmd": bool(cmds), "order": counters_mod.order(store),
@@ -1966,7 +2028,8 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
         """1.22.2: Mini games > Points games: can the bot see who only watches (ok | scopes | another problem)."""
         scopes = (auth.load_token() or {}).get("scopes") or []
         return web.json_response({"watch": "scopes" if scopes and "moderator:read:chatters" not in scopes
-                                  else (getattr(state.get("bot"), "watch_problem", None) or "ok")})
+                                  else (getattr(state.get("bot"), "watch_problem", None) or "ok"),
+                                  "mods": "scopes" if scopes and "channel:manage:moderators" not in scopes else "ok"})
 
     async def panel_view(request):
         data = auth.load_token() or {}
@@ -2415,6 +2478,9 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
             return web.json_response(arena.cfg_of(store))
         if section == "points_games":      # 1.22.2: every setting filled in
             return web.json_response(pointsgames.cfg_of(store))
+        if section == "recap":             # 1.22.4: every setting filled in
+            from . import recap
+            return web.json_response(recap.cfg_of(store))
         if section == "latest":            # 1.22.2: every setting filled in
             from . import latest
             return web.json_response(latest.cfg_of(store))
@@ -2544,7 +2610,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     async def update_check(request):
         await updater.check(updater.U)
         if updater.U["status"] == "available" and store.get("prefs").get("auto_update", True):
-            state["update_task"] = asyncio.create_task(updater.download(updater.U))
+            state["update_task"] = asyncio.create_task(updater.download(updater.U, store))
         return web.json_response({"ok": True})
 
     async def update_nudge(request):
@@ -2555,7 +2621,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
 
     async def update_download(request):
         if updater.U["status"] in ("available", "error") and updater.U.get("asset"):
-            state["update_task"] = asyncio.create_task(updater.download(updater.U))
+            state["update_task"] = asyncio.create_task(updater.download(updater.U, store))
         return web.json_response({"ok": True})
 
     async def update_install(request):
@@ -2737,6 +2803,7 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_post("/api/connect", connect)
     app.router.add_post("/api/support", support_send)
     app.router.add_get("/api/test", test_view)              # 1.13.0: Test chat
+    app.router.add_get("/api/public_groups", public_groups)      # 1.22.4
     app.router.add_get("/api/test/commands", test_commands)  # 1.14.0: the Commands tab and the "!" pop-up
     app.router.add_get("/api/stats", stream_stats)            # 1.14.0: Dashboard > Stream stats
     app.router.add_get("/api/stats/commands", commands_usage)  # 1.14.0: Commands page: uses and last use
@@ -2744,6 +2811,10 @@ def create_app(store: Store, state: dict, port: int | None = None) -> web.Applic
     app.router.add_post("/api/backup/check", backup_check)
     app.router.add_post("/api/backup/restore", backup_restore)
     app.router.add_post("/api/overlay/newlink", overlay_newlink)   # 1.22.0: on the server, a new private overlay link
+    app.router.add_get("/overlay/arena3d.js", arena_3d)               # 1.22.4: the Arena's 3D style
+    app.router.add_get("/overlay/recap", recap_page)                  # 1.22.4: the stream recap (under /overlay/: the website's gateway lets it through)
+    app.router.add_get("/overlay/recap/data", recap_data)
+    app.router.add_post("/api/recap/play", recap_play)
     app.router.add_get("/overlay/art/{name}", art_file)                # (the pictures, also from /overlay/... pages)
     app.router.add_get("/api/move/status", move_status)          # 1.22.0: Move your setup
     app.router.add_post("/api/move/send", move_send)

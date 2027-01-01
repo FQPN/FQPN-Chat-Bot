@@ -244,6 +244,12 @@ class SimBot(TwitchBot):
             self.note("timeout", s=int(d.get("duration") or 0))
         return True
 
+    async def _set_role(self, act: str, uid: str):          # 1.22.4: never the real mods and VIPs of the channel
+        if act == "vip":
+            return False, "already"         # (pretend VIPs never lose it)
+        self.note("mod_back" if act == "mod" else act)
+        return True, ""
+
     async def _in_chat_now(self):
         """1.22.2 «صيد؟»: who can be caught here: the real viewers when the bot is connected, and three pretend ones."""
         out = list(await self.live._in_chat_now() or []) if self.live is not None else []

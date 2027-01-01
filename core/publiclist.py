@@ -16,7 +16,7 @@ import time
 
 import aiohttp
 
-from . import auth, manage, minigames
+from . import auth, gamesearch, manage, minigames
 from .version import VERSION
 
 log = logging.getLogger("twitchbot.publiclist")
@@ -80,12 +80,12 @@ SAMPLES = {   # 1.13.0: what a reply looks like on the public page: variables be
            "uptime": "2h 15m", "viewers": "120", "followers": "(the follower count)", "follow": "1 year, 2 months", "followage": "1 year, 2 months",
            "followdate": "Jan 5, 2025", "accountage": "3 years, 4 months", "random.chatter": "(a random viewer)", "firststreak": "3", "firststreakpeak": "7", "watchtime": "34 hours, 12 minutes", "messages": "1,250", "gameinfo": "Playing (the game) — (its description)", "gamename": "(the game)", "lastgame": "(last stream's game)",
            "weather": "(the weather in {a})", "time": "(the time in {a})", "eval": "(a calculated value)", "urlfetch": "(text from a website)",
-           "act_game": "(moderators change the stream's game with it)", "act_title": "(moderators change the stream title with it)", "clip": "(a clip link)"},
+           "act_game": "Changes the game to {a}", "act_title": "Changes the title to {a}", "clip": "(a clip link)"},
     "ar": {"user": "مشاهد", "touser": "سامي", "query": "…", "querystring": "…", "count": "7", "getcount": "7", "game": "(اللعبة)", "title": "(عنوان البث)",
            "uptime": "2س 15د", "viewers": "120", "followers": "(عدد المتابعين)", "follow": "سنة وشهران", "followage": "سنة وشهران",
            "followdate": "5 يناير 2025", "accountage": "3 سنوات و4 أشهر", "random.chatter": "(مشاهد عشوائي)", "firststreak": "3", "firststreakpeak": "7", "watchtime": "34 ساعة و12 دقيقة", "messages": "1,250", "gameinfo": "يلعب (اللعبة) — (وصفها)", "gamename": "(اللعبة)", "lastgame": "(لعبة البث اللي قبل)",
            "weather": "(الطقس في {a})", "time": "(الوقت في {a})", "eval": "(قيمة محسوبة)", "urlfetch": "(نص من موقع)",
-           "act_game": "(يغيّر به المشرفون لعبة البث)", "act_title": "(يغيّر به المشرفون عنوان البث)", "clip": "(رابط كليب)"},
+           "act_game": "يغيّر اللعبة إلى {a}", "act_title": "يغيّر العنوان إلى {a}", "clip": "(رابط كليب)"},
 }
 
 
@@ -107,7 +107,11 @@ def _fill(text: str, S: dict, channel: str, depth: int = 0) -> str:
             break
         name, _, arg = text[j + 2:k - 1].strip().partition(" ")
         key = name.lower()
-        if key in ("eval", "urlfetch"):
+        if key == "eval" and "random" in arg.lower() and "%" in (text[max(0, j - 1):j], text[k:k + 1]):
+            out.append("73")                                             # 1.22.4: «حظك %$(eval …)» reads like the real answer
+        elif key == "urlfetch" and re.search(r"/(accountage|followage)/", arg, re.IGNORECASE):
+            out.append(S["accountage" if "/accountage/" in arg.lower() else "followage"])      # (never the link itself)
+        elif key in ("eval", "urlfetch"):
             out.append(S[key])
         else:
             arg = _fill(arg, S, channel, depth + 1).strip() if depth < 5 else ""
@@ -127,12 +131,91 @@ def example(cmd: dict, lang: str = "en", channel: str = "") -> str:
     """1.13.0: a short example of what a command answers, for the public page."""
     S = SAMPLES["ar" if lang == "ar" else "en"]
     action = cmd.get("action", "text")
-    if action in ("game", "title"):
-        return S["act_" + action]
-    text = ANNOUNCE_RE.sub("", str(cmd.get("response") or "").strip())
+    text = str(cmd.get("response") or "").strip()
+    if action in ("game", "title"):             # 1.22.4: with the game (its full name when it's a known short one) or the title
+        text = S["act_" + action].replace("{a}", (gamesearch.query_for(text) if action == "game" else text) or "…")
+    text = ANNOUNCE_RE.sub("", text)
     text = " ".join(_fill(text, S, channel).split())
     text = re.sub(r"[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]", "", text)
     return text if len(text) <= EXAMPLE_MAX else text[:EXAMPLE_MAX - 1].rstrip() + "…"
+
+
+# 1.22.4: what a command is about, so the public page can group the list. The reply's variables say it; the first match wins.
+_VARS = re.compile(r"\$\(\s*([a-z.]+)", re.IGNORECASE)
+_TOPIC_VARS = (
+    ("you", {"follow", "followage", "followdate", "accountage", "watchtime", "messages", "streammessages", "firststreak", "firststreakpeak", "streak"}),
+    ("count", {"count", "getcount"}),
+    ("stream", {"uptime", "game", "title", "viewers", "followers", "chatters", "gameinfo", "gamename", "lastgame", "categorytime", "clip", "weather", "time"}),
+    ("fun", {"eval", "urlfetch", "random.chatter"}),
+)
+
+
+def topic(cmd: dict) -> str:
+    text = str(cmd.get("response") or "")
+    used = {v.lower() for v in _VARS.findall(text)}
+    if "urlfetch" in used and re.search(r"accountage|creat(?:ed|ion)|followage|followed|watchtime", text, re.IGNORECASE):
+        return "you"                    # a website that answers with the viewer's own numbers
+    if not used & {"eval", "urlfetch"} and re.search(r"https?://|\b(?:discord\.gg|www\.)|\S#\d{3,}", text, re.IGNORECASE):
+        return "link"                   # a link, or a friend code like FQPN#5006546
+    if cmd.get("action") in ("game", "title"):
+        return "stream"
+    return next((k for k, names in _TOPIC_VARS if used & names), "chat")
+
+
+# 1.22.4: Commands > Share > Customize your page: the groups (order, name, hidden, own ones), which group a command is in,
+# pinned commands, a welcome text and links. Nothing set = everything automatic, and nothing extra is sent.
+GROUPS = ("link", "stream", "you", "count", "fun", "chat", "subscriber", "vip", "moderator", "broadcaster", "games", "builtin")
+OWN_GROUP = re.compile(r"^c[0-9]{1,4}$")
+PAGE_MAX = {"groups": 20, "pins": 12, "links": 8, "name": 30, "welcome": 200, "link": 200}
+_CTRL = re.compile(r"[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]")
+
+
+def auto_group(cmd: dict) -> str:
+    """The group a command is in by itself: who can use it when that isn't everyone, else what it's about."""
+    perm = manage.effective_permission(cmd)
+    return topic(cmd) if perm == "everyone" else perm
+
+
+def clean_page(data) -> dict:
+    """The saved page settings, checked. Raises ValueError with a message for something the streamer typed wrong."""
+    data = data if isinstance(data, dict) else {}
+    one = lambda v, n: " ".join(_CTRL.sub(" ", str(v or "")).split())[:n]
+    lst = lambda k: data.get(k) if isinstance(data.get(k), list) else []
+    groups, seen, own = [], set(), 0
+    for g in lst("groups"):
+        gid = str(g.get("id") or "") if isinstance(g, dict) else ""
+        mine = bool(OWN_GROUP.match(gid))
+        if gid in seen or not (mine or gid in GROUPS):
+            continue
+        name = one(g.get("name"), PAGE_MAX["name"])
+        if mine:
+            if not name:
+                raise ValueError("Give your new group a name.")
+            own += 1
+            if own > PAGE_MAX["groups"]:
+                raise ValueError(f"You can add up to {PAGE_MAX['groups']} groups.")
+        seen.add(gid)
+        groups.append(dict({"id": gid}, **({"name": name} if name else {}), **({"hide": True} if g.get("hide") is True else {})))
+    place = {}
+    for n, gid in list((data.get("place") if isinstance(data.get("place"), dict) else {}).items())[:1000]:
+        if gid in seen or gid in GROUPS:
+            place[str(n)[:60]] = gid
+    pins = list(dict.fromkeys(str(n)[:60] for n in lst("pins") if isinstance(n, str) and n))[:PAGE_MAX["pins"]]
+    links = []
+    for u in lst("links"):
+        u = one(u, 400)
+        if not u:
+            continue
+        if not re.match(r"^[a-z][a-z0-9+.-]*:", u, re.IGNORECASE):
+            u = "https://" + u
+        if not re.match(r"^https?://[^\s/@?#\\]+\.[^\s/@?#\\]{2,}([/?#]\S*)?$", u, re.IGNORECASE) or len(u) > PAGE_MAX["link"]:
+            raise ValueError(f"This link doesn't look right: {u[:60]}")
+        if u not in links:
+            links.append(u)
+    out = {"groups": groups, "place": place, "pins": pins, "welcome": one(data.get("welcome"), PAGE_MAX["welcome"]), "links": links[:PAGE_MAX["links"]]}
+    if [g["id"] for g in groups] == list(GROUPS) and all(len(g) == 1 for g in groups):
+        out["groups"] = []                       # the automatic order and names
+    return {k: v for k, v in out.items() if v}
 
 
 def game_rows(games: dict) -> list:
@@ -157,6 +240,11 @@ def game_rows(games: dict) -> list:
     return out
 
 
+def _builtin_typed(key: str, settings) -> list:
+    """What people type for a built-in now (1.22.4: Nightbot's names when that switch is on)."""
+    return ["app?", "برنامج؟"] if key == "app" else [manage.BUILTIN_PREFIX + n for n in manage.builtin_names(settings)[key]]
+
+
 def all_commands(commands, settings, games, lang: str = "en", channel: str = "") -> list:
     """1.14.0, the Test chat's Commands tab and its "!" pop-up: every command of the channel (also the switched-off ones
     and the ones hidden from the public page), with who can use it, an example of its reply, and what may follow it
@@ -176,8 +264,7 @@ def all_commands(commands, settings, games, lang: str = "en", channel: str = "")
             seen.add(r["name"])
     off = set((settings or {}).get("disabled_builtins") or [])
     for key, perm in BUILTIN_PUBLIC + (("firstagain", "moderator"),):      # 1.22.2: !firstagain is for mods: not on the public page
-        names = ["app?", "برنامج؟"] if key == "app" else [manage.BUILTIN_PREFIX + manage.BUILTIN_NAMES[key]]
-        for n in names:
+        for n in _builtin_typed(key, settings):
             if n not in seen:
                 out.append({"name": n, "kind": "builtin", "key": key, "perm": perm, "on": key not in off,
                             "arg": "text" if key in ("addcom", "editcom", "delcom") else ""})
@@ -191,12 +278,19 @@ def build(commands, settings, wins=None, accent=None, games=None, lang: str = "e
     (game + what) and each built-in's key (the website words what it does)."""
     hidden = set((settings or {}).get("public_hidden") or [])
     examples = (settings or {}).get("public_examples", True)
+    try:
+        page = clean_page((settings or {}).get("public_page"))
+    except ValueError:
+        page = {}
+    place, off_groups = page.get("place") or {}, {g["id"] for g in page.get("groups") or [] if g.get("hide")}
     out = []
     for name in sorted(commands or {}, key=lambda n: (n.lower(), n)):
         c = commands[name]
         if not isinstance(c, dict) or c.get("enabled") is False or name in hidden or c.get("action") == "pinfirst":
             continue
-        row = {"name": name, "perm": manage.effective_permission(c)}
+        row = {"name": name, "perm": manage.effective_permission(c), "topic": place.get(name) or auto_group(c)}
+        if row["topic"] in off_groups:            # a hidden group's commands are never sent
+            continue
         if examples:
             ex = example(c, lang, channel)
             if ex:
@@ -207,13 +301,19 @@ def build(commands, settings, wins=None, accent=None, games=None, lang: str = "e
     # change things (!cmadd, !cmedit, !cmdel, and !settitle / !setgame with text).
     off = set((settings or {}).get("disabled_builtins") or [])
     for key, perm in BUILTIN_PUBLIC:
-        if key in off:
+        if key in off or "builtin" in off_groups:
             continue
-        names = ["app?", "برنامج؟"] if key == "app" else [manage.BUILTIN_PREFIX + manage.BUILTIN_NAMES[key]]
-        out.extend({"name": n, "perm": perm, "builtin": True, "key": key} for n in names)
+        out.extend({"name": n, "perm": perm, "builtin": True, "key": key} for n in _builtin_typed(key, settings)
+                   if not (manage.nightbot_on(settings) and manage.own_answers(commands or {}, n)))      # 1.22.4: their own !game answers
     taken = {r["name"] for r in out}
-    out.extend(r for r in game_rows(games) if r["name"] not in taken and r["name"] not in hidden)
+    out.extend(r for r in game_rows(games) if r["name"] not in taken and r["name"] not in hidden and "games" not in off_groups)
     payload = {"v": FORMAT, "commands": out[:MAX_COMMANDS]}
+    pins = [n for n in page.get("pins") or [] if any(r["name"] == n and "topic" in r for r in out)]
+    extra = {"groups": [{k: v for k, v in g.items() if k != "hide"} for g in page.get("groups") or [] if not g.get("hide")],
+             "pins": pins, "welcome": page.get("welcome"), "links": page.get("links")}
+    extra = {k: v for k, v in extra.items() if v}
+    if extra:
+        payload["page"] = extra                  # 1.22.4: how the streamer arranged the page
     a = str(accent or "").strip().lower()
     if HEX_RE.match(a):
         payload["accent"] = a                    # 1.13.0: the page in the streamer's own color

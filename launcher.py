@@ -499,7 +499,7 @@ def install_pending_update(home: Path) -> None:
     """If an update was downloaded and 'Check for updates automatically' is on, install it now that the app closes."""
     try:
         from core import updater
-        if read_prefs(home).get("auto_update", True):
+        if read_prefs(home).get("auto_update", True) or updater.U.get("back") == "withdrawn":      # 1.22.4: a cancelled version always goes back
             path = updater.ready_installer(updater.U)
             if path:
                 log.info("Installing the downloaded update %s", path.name)

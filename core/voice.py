@@ -1097,7 +1097,7 @@ class Voice:
                 self._finish(False, heard, (f"No command “{intent['name']}”", f"ما فيه أمر «{intent['name']}»")[ar])
                 return
             if got[0] == "builtin":           # 1.18.0: «كوماندات» → !cmlist, «برنامج» → «برنامج؟»
-                hit = ("برنامج؟" if ar else "app?") if got[1] == "app" else manage.BUILTIN_PREFIX + manage.BUILTIN_NAMES[got[1]]
+                hit = ("برنامج؟" if ar else "app?") if got[1] == "app" else manage.BUILTIN_PREFIX + manage.builtin_names(st.get("settings"))[got[1]][0]
             else:
                 hit = got[1]
             intent = dict(intent, target=hit, builtin=got[0] == "builtin")

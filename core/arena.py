@@ -34,6 +34,7 @@ DEFAULTS = {
     "crown": True,              # the soldier with the most knockouts wears a crown
     "idle": 20,                 # minutes without a chat message before that viewer's soldier walks off (0 = he stays)
     "size": 100,                # percent
+    "style": "flat",            # 1.22.4: flat (the classic drawings) | 3d (cel-shaded 3D models, core/arena_3d.py; the overlay falls back to flat without a graphics card)
     "speed": 100,               # 1.20.0: how fast they walk, percent (50 slow ... 200 fast)
     "names": True,
     "blood": True,
@@ -42,7 +43,7 @@ DEFAULTS = {
     "left": 0,                  # 1.19.1: the stretch they walk, % of the width (left edge ... right edge)
     "right": 100,
 }
-CHOICES = {"who": ("everyone", "sub", "vip", "mod"), "grow": ("off", "little", "lot"), "kind": ("soldiers", "bears", "bags", "cats", "ducks", "skeletons", "rabbits", "polars")}
+CHOICES = {"who": ("everyone", "sub", "vip", "mod"), "grow": ("off", "little", "lot"), "kind": ("soldiers", "bears", "bags", "cats", "ducks", "skeletons", "rabbits", "polars"), "style": ("flat", "3d")}
 RANGES = {"eat_wait": (30, 900), "speed": (50, 200), "cooldown": (0, 10), "max": (5, 40), "size": (50, 200), "idle": (0, 180), "ground": (10, 100), "left": (0, 80), "right": (20, 100)}
 BOOLS = ("on", "crown", "names", "blood", "bloody")
 CMDS = ("cmd_spawn", "cmd_attack", "cmd_protect", "cmd_dance", "cmd_eat", "cmd_walkaway", "cmd_help")

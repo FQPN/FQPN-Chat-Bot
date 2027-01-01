@@ -19,6 +19,7 @@ PARTS = ["commands", "timers", "events", "greetings", "blocklist", "moderation",
          "arena", "counter_overlay", "counter_meta", "event_totals", "panel",
          "points_games", "hunt_points", "bomb_points",      # 1.22.2: Points games: the settings and everyone's points
          "latest", "latest_events",      # 1.22.2: Latest events on stream: your style, and the last names
+         "recap",      # 1.22.4: the stream recap's settings
          "points", "stream_games"]   # 1.21.0: + last streams' games; 1.21.0: the Channel points page (never the reward ids on Twitch or the VIPs given: those belong to that channel's run)  #   # 1.20.0: also the Arena, the counters on stream, {total} amounts and the Twitch panel switch     # 1.18.0 (Twitch panel): each viewer's messages and watch time     # 1.18.0: + first follow dates, Voice spelling fixes
 MAX_BYTES = 5_000_000
 
